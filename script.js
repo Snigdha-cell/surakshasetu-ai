@@ -11,6 +11,8 @@ const defaultCases = [
     createdAt: new Date(Date.now() - 4 * 3600 * 1000).toLocaleString(),
     closedAt: new Date(Date.now() - 3.5 * 3600 * 1000).toLocaleString(),
     handledBy: "OFF-2026 (Cyber Nodal Unit)",
+    fullDetails: "Morphed image flagged across social feeds and restricted within 24-hour window.",
+    evidence: null,
     summary: "Media hash flagged & restricted across simulated feeds. Closed within 24h window."
   }
 ];
@@ -36,8 +38,9 @@ let activeOfficer = null;
 let currentFilter = "ALL";
 let geminiApiKey = localStorage.getItem("surakshaGeminiKey") || "";
 
-if (geminiApiKey) {
-  document.getElementById("geminiApiKey").value = geminiApiKey;
+const apiInputEl = document.getElementById("geminiApiKey");
+if (geminiApiKey && apiInputEl) {
+  apiInputEl.value = geminiApiKey;
 }
 
 function saveCasesLocal() {
@@ -50,6 +53,20 @@ function saveOfficers() {
 
 function saveFeedbacks() {
   localStorage.setItem("surakshaFeedbackV5", JSON.stringify(feedbacks));
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve) => {
+    if (!file) return resolve(null);
+    const reader = new FileReader();
+    reader.onload = () => resolve({
+      name: file.name,
+      type: file.type || "application/octet-stream",
+      dataUrl: reader.result
+    });
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
 }
 
 async function pushCaseToCloud(caseObj) {
@@ -211,12 +228,53 @@ document.getElementById("policeRegisterForm").addEventListener("submit", functio
   showToast(`Registered & logged in as ${name} (${id})`);
 });
 
-// Case Filter & Receipt Modal
+// Case Filter & Modals
 window.setCaseFilter = function(filterName, btnEl) {
   currentFilter = filterName;
   document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
   btnEl.classList.add("active");
   renderAllCases();
+};
+
+window.openCaseDetailModal = function(caseId) {
+  const item = cases.find(c => c.id === caseId);
+  if (!item) return;
+
+  let mediaHtml = `<p style="color:#64748b;">No photo or video uploaded with this case.</p>`;
+  if (item.evidence && item.evidence.dataUrl) {
+    if (item.evidence.type.startsWith("video/")) {
+      mediaHtml = `
+        <video controls src="${item.evidence.dataUrl}" style="width:100%; max-height:340px; border-radius:8px; margin-top:6px;"></video>
+        <p style="font-size:0.8rem; color:#475569; margin-top:4px;">Video File: ${item.evidence.name}</p>
+      `;
+    } else if (item.evidence.type.startsWith("image/")) {
+      mediaHtml = `
+        <img src="${item.evidence.dataUrl}" alt="Uploaded Evidence" style="width:100%; max-height:360px; object-fit:contain; border-radius:8px; margin-top:6px; background:#f8fafc;" />
+        <p style="font-size:0.8rem; color:#475569; margin-top:4px;">Photo File: ${item.evidence.name}</p>
+      `;
+    } else {
+      mediaHtml = `<p style="font-size:0.85rem; color:#334155;">Attached file: ${item.evidence.name}</p>`;
+    }
+  }
+
+  document.getElementById("caseDetailContent").innerHTML = `
+    <p><strong>Case ID:</strong> ${item.id}</p>
+    <p><strong>Category:</strong> ${item.type}</p>
+    <p><strong>Applicant:</strong> ${item.applicant}</p>
+    <p><strong>Location / Platform:</strong> ${item.location}</p>
+    <p><strong>Logged At:</strong> ${item.createdAt || "Recorded"}</p>
+    <p><strong>Status:</strong> ${item.closed ? `Resolved & Closed (${item.closedAt || "Within 24h"})` : "24-Hour Action Active"}</p>
+    <p><strong>Handled By:</strong> ${item.handledBy || "Nodal Officer Queue"}</p>
+    <p style="margin-top:8px;"><strong>Full Complaint Details:</strong></p>
+    <p style="background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0; white-space:pre-wrap;">${item.fullDetails || item.summary}</p>
+    <p style="margin-top:10px;"><strong>Uploaded Photo / Video:</strong></p>
+    ${mediaHtml}
+  `;
+  document.getElementById("caseDetailModal").classList.remove("hidden");
+};
+
+window.closeCaseDetailModal = function() {
+  document.getElementById("caseDetailModal").classList.add("hidden");
 };
 
 window.openReceiptModal = function(caseId) {
@@ -283,7 +341,8 @@ function getFilteredCases() {
       !query ||
       c.id.toLowerCase().includes(query) ||
       c.type.toLowerCase().includes(query) ||
-      c.location.toLowerCase().includes(query);
+      c.location.toLowerCase().includes(query) ||
+      (c.fullDetails || "").toLowerCase().includes(query);
 
     return matchesFilter && matchesQuery;
   });
@@ -337,6 +396,7 @@ function renderPoliceCases() {
   container.innerHTML = "";
 
   cases.forEach((item, idx) => {
+    const hasMedia = Boolean(item.evidence && item.evidence.dataUrl);
     const card = document.createElement("div");
     card.className = "case-card";
     card.innerHTML = `
@@ -352,12 +412,14 @@ function renderPoliceCases() {
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
+        ${hasMedia ? `<p style="font-size:0.78rem; color:#2563eb; margin-top:6px;"><i class="fa-solid fa-paperclip"></i> Media attached (${item.evidence.name})</p>` : ''}
       </div>
       <div>
         <div class="timer-box" id="pol-timer-${idx}">
           ${item.closed ? 'CLOSED WITHIN 24 HRS' : 'Calculating 24h SLA...'}
         </div>
         <div class="card-actions">
+          <button class="btn-receipt" onclick="openCaseDetailModal('${item.id}')"><i class="fa-solid fa-eye"></i> Full Details & Media</button>
           ${!item.closed ? `
             <button class="btn-action-note" onclick="addPoliceAction('${item.id}')"><i class="fa-solid fa-pen"></i> Log Immediate Action</button>
             <button class="btn-close-case" onclick="closeCaseByOfficer('${item.id}')"><i class="fa-solid fa-check"></i> Close Case (Within 24h)</button>
@@ -455,6 +517,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
   const category = document.getElementById("firCategory").value;
   const location = document.getElementById("firLocation").value.trim();
   const details = document.getElementById("firDetails").value.trim();
+  const evidence = await readFileAsDataUrl(document.getElementById("firEvidence")?.files?.[0]);
 
   const caseId = "SS-2026-" + Math.floor(1000 + Math.random() * 9000);
   const newCase = {
@@ -469,7 +532,9 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
     createdAt: new Date().toLocaleString(),
     closedAt: null,
     handledBy: "Assigned to Nodal Officer Queue",
-    summary: `e-FIR filed from home (${details.slice(0, 80)}${details.length > 80 ? "..." : ""}).`
+    fullDetails: details,
+    evidence,
+    summary: `e-FIR filed (${details.slice(0, 80)}${details.length > 80 ? "..." : ""}).`
   };
 
   cases.unshift(newCase);
@@ -488,6 +553,7 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
   const problemType = document.getElementById("aiProblemType").value;
   const platform = document.getElementById("aiPlatform").value.trim() || "Social Platforms";
   const details = document.getElementById("aiDetails").value.trim();
+  const evidence = await readFileAsDataUrl(document.getElementById("aiEvidence")?.files?.[0]);
 
   const consoleBox = document.getElementById("aiScanConsole");
   const progressBar = document.getElementById("aiProgressBar");
@@ -544,6 +610,8 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
           createdAt: new Date().toLocaleString(),
           closedAt: new Date().toLocaleString(),
           handledBy: "AI Cyber Hash Engine",
+          fullDetails: details,
+          evidence,
           summary: "AI media hash restricted & logged for cyber review."
         };
         cases.unshift(newCase);
