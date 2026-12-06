@@ -1,0 +1,558 @@
+const defaultCases = [
+  {
+    id: "SS-2026-8491",
+    type: "AI Shield • Morphed / AI Fake Media",
+    applicant: "Verified Citizen (XXXX-XXXX-4921)",
+    location: "Instagram & X",
+    status: "Restricted & Closed",
+    deadline: Date.now() - 1000,
+    closed: true,
+    createdAt: new Date(Date.now() - 4 * 3600 * 1000).toLocaleString(),
+    closedAt: new Date(Date.now() - 3.5 * 3600 * 1000).toLocaleString(),
+    handledBy: "OFF-2026 (Cyber Nodal Unit)",
+    summary: "Media hash flagged & restricted across simulated feeds. Closed within 24h window."
+  },
+  {
+    id: "SS-2026-8504",
+    type: "e-FIR • Harassment / Stalking",
+    applicant: "Verified Citizen (XXXX-XXXX-7730)",
+    location: "Durgapur, WB",
+    status: "Action Underway",
+    deadline: Date.now() + 22 * 60 * 60 * 1000 + 40 * 60 * 1000,
+    closed: false,
+    createdAt: new Date(Date.now() - 80 * 60 * 1000).toLocaleString(),
+    closedAt: null,
+    handledBy: "Pending Nodal Officer Action",
+    summary: "Assigned to Nodal Officer. Immediate verification & rapid response initiated."
+  }
+];
+
+const defaultOfficers = [
+  {
+    id: "OFF-2026",
+    pin: "1234",
+    name: "Nodal Officer (Demo)",
+    station: "District Rapid Response Cell"
+  }
+];
+
+let cases = JSON.parse(localStorage.getItem("surakshaCasesV4")) || defaultCases;
+let officers = JSON.parse(localStorage.getItem("surakshaOfficersV4")) || defaultOfficers;
+let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV4")) || [];
+
+let activeOfficer = null;
+let currentFilter = "ALL";
+let geminiApiKey = localStorage.getItem("surakshaGeminiKey") || "";
+
+if (geminiApiKey) {
+  document.getElementById("geminiApiKey").value = geminiApiKey;
+}
+
+function saveCases() {
+  localStorage.setItem("surakshaCasesV4", JSON.stringify(cases));
+}
+
+function saveOfficers() {
+  localStorage.setItem("surakshaOfficersV4", JSON.stringify(officers));
+}
+
+function saveFeedbacks() {
+  localStorage.setItem("surakshaFeedbackV4", JSON.stringify(feedbacks));
+}
+
+function showToast(msg) {
+  const toast = document.getElementById("toast");
+  toast.innerHTML = `<i class="fa-solid fa-circle-check" style="color:#10b981; margin-right:8px;"></i> ${msg}`;
+  toast.classList.remove("hidden");
+  setTimeout(() => toast.classList.add("hidden"), 4500);
+}
+
+function maskId(num) {
+  return "XXXX-XXXX-" + num.slice(-4);
+}
+
+function updateHeroStats() {
+  const totalEl = document.getElementById("statTotalCases");
+  const activeEl = document.getElementById("statActiveCases");
+  const closedEl = document.getElementById("statClosedCases");
+  if (!totalEl || !activeEl || !closedEl) return;
+
+  const closedCount = cases.filter(c => c.closed).length;
+  const activeCount = cases.length - closedCount;
+  totalEl.textContent = cases.length;
+  activeEl.textContent = activeCount;
+  closedEl.textContent = closedCount;
+}
+
+window.saveApiKey = function() {
+  const val = document.getElementById("geminiApiKey").value.trim();
+  geminiApiKey = val;
+  localStorage.setItem("surakshaGeminiKey", val);
+  showToast(val ? "Gemini API Key saved for live AI guidance!" : "Cleared API Key. Using Smart AI mode.");
+};
+
+// Role & Officer Auth
+window.switchToPublic = function() {
+  document.getElementById("publicView").classList.remove("hidden");
+  document.getElementById("policeView").classList.add("hidden");
+  document.getElementById("btnPublicMode").classList.add("active");
+  document.getElementById("btnPoliceMode").classList.remove("active");
+  document.getElementById("roleSubtitle").textContent = "Public Citizen Mode • Zero-Suppression e-FIR";
+  renderAllCases();
+};
+
+window.setAuthTab = function(tab) {
+  const loginForm = document.getElementById("policeLoginForm");
+  const regForm = document.getElementById("policeRegisterForm");
+  const tabLogin = document.getElementById("tabLogin");
+  const tabReg = document.getElementById("tabRegister");
+
+  if (tab === "login") {
+    loginForm.classList.remove("hidden");
+    regForm.classList.add("hidden");
+    tabLogin.classList.add("active");
+    tabReg.classList.remove("active");
+  } else {
+    loginForm.classList.add("hidden");
+    regForm.classList.remove("hidden");
+    tabReg.classList.add("active");
+    tabLogin.classList.remove("active");
+  }
+};
+
+window.openPoliceModal = function() {
+  setAuthTab("login");
+  document.getElementById("policeModal").classList.remove("hidden");
+};
+
+window.closePoliceModal = function() {
+  document.getElementById("policeModal").classList.add("hidden");
+};
+
+window.fillDemoOfficer = function() {
+  document.getElementById("officerId").value = "OFF-2026";
+  document.getElementById("officerPin").value = "1234";
+};
+
+window.logoutPolice = function() {
+  activeOfficer = null;
+  switchToPublic();
+  showToast("Police Officer session locked.");
+};
+
+function activateOfficerSession(officerObj) {
+  activeOfficer = officerObj;
+  document.getElementById("policeModal").classList.add("hidden");
+  document.getElementById("publicView").classList.add("hidden");
+  document.getElementById("policeView").classList.remove("hidden");
+  document.getElementById("btnPoliceMode").classList.add("active");
+  document.getElementById("btnPublicMode").classList.remove("active");
+  document.getElementById("roleSubtitle").textContent = `Officer: ${officerObj.id} (${officerObj.station})`;
+  document.getElementById("activeOfficerBadge").textContent = `${officerObj.name} • ${officerObj.id} (${officerObj.station})`;
+  renderAllCases();
+  renderFeedbacks();
+}
+
+document.getElementById("policeLoginForm").addEventListener("submit", function(e) {
+  e.preventDefault();
+  const idInput = document.getElementById("officerId").value.trim().toUpperCase();
+  const pinInput = document.getElementById("officerPin").value.trim();
+
+  const found = officers.find(o => o.id.toUpperCase() === idInput && o.pin === pinInput);
+  if (found) {
+    activateOfficerSession(found);
+    showToast(`Welcome, ${found.name} (${found.id})`);
+  } else {
+    showToast("Invalid Officer ID or PIN. Register a new ID or use OFF-2026 / 1234.");
+  }
+});
+
+document.getElementById("policeRegisterForm").addEventListener("submit", function(e) {
+  e.preventDefault();
+  const name = document.getElementById("regOfficerName").value.trim();
+  const station = document.getElementById("regOfficerStation").value.trim();
+  const id = document.getElementById("regOfficerId").value.trim().toUpperCase();
+  const pin = document.getElementById("regOfficerPin").value.trim();
+
+  if (officers.some(o => o.id.toUpperCase() === id)) {
+    showToast("This Officer ID already exists. Please use another ID or login.");
+    return;
+  }
+
+  const newOfficer = { id, pin, name, station };
+  officers.push(newOfficer);
+  saveOfficers();
+  this.reset();
+  activateOfficerSession(newOfficer);
+  showToast(`Registered & logged in as ${name} (${id})`);
+});
+
+// Case Filter & Receipt Modal
+window.setCaseFilter = function(filterName, btnEl) {
+  currentFilter = filterName;
+  document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+  btnEl.classList.add("active");
+  renderAllCases();
+};
+
+window.openReceiptModal = function(caseId) {
+  const item = cases.find(c => c.id === caseId);
+  if (!item) return;
+
+  document.getElementById("receiptContent").innerHTML = `
+    <p><strong>Case ID:</strong> ${item.id}</p>
+    <p><strong>Category:</strong> ${item.type}</p>
+    <p><strong>Applicant:</strong> ${item.applicant}</p>
+    <p><strong>Location / Platform:</strong> ${item.location}</p>
+    <p><strong>Logged At:</strong> ${item.createdAt || "Recorded"}</p>
+    <p><strong>Status:</strong> ${item.closed ? `Resolved & Closed (${item.closedAt || "Within 24h"})` : "24-Hour Action Active"}</p>
+    <p><strong>Handled By:</strong> ${item.handledBy || "Nodal Officer Queue"}</p>
+    <p><strong>Summary / Action Log:</strong> ${item.summary}</p>
+    <p style="font-size:0.8rem; color:#64748b; margin-top:10px;">SurakshaSetu AI Prototype • 24-Hour SLA Accountability Slip</p>
+  `;
+  document.getElementById("receiptModal").classList.remove("hidden");
+};
+
+window.closeReceiptModal = function() {
+  document.getElementById("receiptModal").classList.add("hidden");
+};
+
+// Police Actions
+window.addPoliceAction = function(caseId) {
+  if (!activeOfficer) return;
+  const idx = cases.findIndex(c => c.id === caseId);
+  if (idx === -1) return;
+  const note = prompt("Enter immediate action taken by Police Officer:");
+  if (!note || !note.trim()) return;
+
+  cases[idx].handledBy = `${activeOfficer.id} (${activeOfficer.station})`;
+  cases[idx].summary = `Action by ${activeOfficer.id}: ${note.trim()}`;
+  saveCases();
+  renderAllCases();
+  showToast(`Action logged on ${caseId} by ${activeOfficer.id}`);
+};
+
+window.closeCaseByOfficer = function(caseId) {
+  if (!activeOfficer) return;
+  const idx = cases.findIndex(c => c.id === caseId);
+  if (idx === -1) return;
+
+  cases[idx].closed = true;
+  cases[idx].status = "Resolved & Closed";
+  cases[idx].closedAt = new Date().toLocaleString();
+  cases[idx].handledBy = `${activeOfficer.id} (${activeOfficer.station})`;
+  cases[idx].summary += ` | Closed by ${activeOfficer.id} within 24h SLA.`;
+  saveCases();
+  renderAllCases();
+  showToast(`Case ${caseId} closed by ${activeOfficer.id} within 24 hours!`);
+};
+
+function getFilteredCases() {
+  const query = (document.getElementById("caseSearchInput")?.value || "").trim().toLowerCase();
+  return cases.filter(c => {
+    const matchesFilter =
+      currentFilter === "ALL" ||
+      (currentFilter === "ACTIVE" && !c.closed) ||
+      (currentFilter === "CLOSED" && c.closed);
+
+    const matchesQuery =
+      !query ||
+      c.id.toLowerCase().includes(query) ||
+      c.type.toLowerCase().includes(query) ||
+      c.location.toLowerCase().includes(query);
+
+    return matchesFilter && matchesQuery;
+  });
+}
+
+function renderPublicCases() {
+  const container = document.getElementById("publicCasesContainer");
+  if (!container) return;
+  const list = getFilteredCases();
+  container.innerHTML = "";
+
+  if (list.length === 0) {
+    container.innerHTML = `<p style="color:#64748b;">No matching cases found.</p>`;
+    return;
+  }
+
+  list.forEach(item => {
+    const realIndex = cases.findIndex(c => c.id === item.id);
+    const card = document.createElement("div");
+    card.className = "case-card";
+    card.innerHTML = `
+      <div>
+        <div class="case-top">
+          <span class="case-id">#${item.id}</span>
+          <span class="case-status ${item.closed ? 'status-closed' : 'status-active'}">
+            ${item.closed ? '✔ Resolved & Closed' : '⚡ Action In Progress'}
+          </span>
+        </div>
+        <h4 style="margin:10px 0 6px;">${item.type}</h4>
+        <p style="font-size:0.84rem; color:#475569; margin-bottom:6px;">
+          <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
+        </p>
+        <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
+      </div>
+      <div>
+        <div class="timer-box" id="pub-timer-${realIndex}">
+          ${item.closed ? 'CLOSED WITHIN 24 HRS' : 'Calculating 24h SLA...'}
+        </div>
+        <div class="card-actions">
+          <button class="btn-receipt" onclick="openReceiptModal('${item.id}')"><i class="fa-solid fa-file-lines"></i> View Acknowledgement Slip</button>
+        </div>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+function renderPoliceCases() {
+  const container = document.getElementById("policeCasesContainer");
+  if (!container) return;
+  container.innerHTML = "";
+
+  cases.forEach((item, idx) => {
+    const card = document.createElement("div");
+    card.className = "case-card";
+    card.innerHTML = `
+      <div>
+        <div class="case-top">
+          <span class="case-id">#${item.id}</span>
+          <span class="case-status ${item.closed ? 'status-closed' : 'status-active'}">
+            ${item.closed ? '✔ Closed' : '🚨 Needs Action'}
+          </span>
+        </div>
+        <h4 style="margin:10px 0 6px;">${item.type}</h4>
+        <p style="font-size:0.84rem; color:#475569; margin-bottom:6px;">
+          <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
+        </p>
+        <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
+      </div>
+      <div>
+        <div class="timer-box" id="pol-timer-${idx}">
+          ${item.closed ? 'CLOSED WITHIN 24 HRS' : 'Calculating 24h SLA...'}
+        </div>
+        <div class="card-actions">
+          ${!item.closed ? `
+            <button class="btn-action-note" onclick="addPoliceAction('${item.id}')"><i class="fa-solid fa-pen"></i> Log Immediate Action</button>
+            <button class="btn-close-case" onclick="closeCaseByOfficer('${item.id}')"><i class="fa-solid fa-check"></i> Close Case (Within 24h)</button>
+          ` : ''}
+          <button class="btn-receipt" onclick="openReceiptModal('${item.id}')"><i class="fa-solid fa-file-lines"></i> Case Slip</button>
+        </div>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+function renderFeedbacks() {
+  const container = document.getElementById("feedbackListContainer");
+  if (!container) return;
+  container.innerHTML = "";
+
+  if (feedbacks.length === 0) {
+    container.innerHTML = `<p style="color:#64748b;">No feedback entries yet.</p>`;
+    return;
+  }
+
+  feedbacks.forEach(fb => {
+    const div = document.createElement("div");
+    div.className = "feedback-item";
+    div.innerHTML = `
+      <h4>${fb.name}</h4>
+      <div class="feedback-meta">${fb.email} • ${fb.phone} • ${fb.time}</div>
+      <p style="font-size:0.88rem;">${fb.message}</p>
+    `;
+    container.appendChild(div);
+  });
+}
+
+function renderAllCases() {
+  updateHeroStats();
+  renderPublicCases();
+  renderPoliceCases();
+}
+
+// Live 24-Hour Countdown
+setInterval(() => {
+  cases.forEach((item, idx) => {
+    if (item.closed) return;
+    const diff = item.deadline - Date.now();
+    const text = diff <= 0
+      ? "24H WINDOW COMPLETED"
+      : `24h Left: ${String(Math.floor(diff / 3600000)).padStart(2, '0')}h : ${String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0')}m : ${String(Math.floor((diff % 60000) / 1000)).padStart(2, '0')}s`;
+
+    const pubEl = document.getElementById(`pub-timer-${idx}`);
+    const polEl = document.getElementById(`pol-timer-${idx}`);
+    if (pubEl) pubEl.textContent = text;
+    if (polEl) polEl.textContent = text;
+  });
+}, 1000);
+
+// Live Gemini API Helper with Smart Fallback
+async function generateAiGuidance(promptText, fallbackPoints) {
+  if (!geminiApiKey) return fallbackPoints;
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [{
+              text: `${promptText}\nRespond with 3 concise, practical safety/action bullet points in plain text.`
+            }]
+          }]
+        })
+      }
+    );
+    const data = await res.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const lines = rawText
+      .split("\n")
+      .map(l => l.replace(/^[-*•\d.)\s]+/, "").trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    return lines.length ? lines : fallbackPoints;
+  } catch {
+    return fallbackPoints;
+  }
+}
+
+// Public e-FIR Form
+document.getElementById("firForm").addEventListener("submit", function(e) {
+  e.preventDefault();
+  const name = document.getElementById("firName").value.trim();
+  const gender = document.getElementById("firGender").value;
+  const idNum = document.getElementById("firAadhaar").value.trim();
+  const category = document.getElementById("firCategory").value;
+  const location = document.getElementById("firLocation").value.trim();
+  const details = document.getElementById("firDetails").value.trim();
+
+  const caseId = "SS-2026-" + Math.floor(1000 + Math.random() * 9000);
+  cases.unshift({
+    id: caseId,
+    type: `e-FIR • ${category}`,
+    applicant: `${name} (${gender}, ${maskId(idNum)})`,
+    location,
+    status: "Action Underway",
+    deadline: Date.now() + 24 * 60 * 60 * 1000,
+    closed: false,
+    createdAt: new Date().toLocaleString(),
+    closedAt: null,
+    handledBy: "Assigned to Nodal Officer Queue",
+    summary: `e-FIR filed from home (${details.slice(0, 80)}${details.length > 80 ? "..." : ""}).`
+  });
+
+  saveCases();
+  renderAllCases();
+  this.reset();
+  showToast(`e-FIR #${caseId} registered! 24-hour timer started.`);
+  document.getElementById("public-tracker").scrollIntoView({ behavior: "smooth" });
+});
+
+// Public AI Viral Shield Form
+document.getElementById("aiShieldForm").addEventListener("submit", async function(e) {
+  e.preventDefault();
+  const name = document.getElementById("aiName").value.trim();
+  const idNum = document.getElementById("aiAadhaar").value.trim();
+  const problemType = document.getElementById("aiProblemType").value;
+  const platform = document.getElementById("aiPlatform").value.trim() || "Social Platforms";
+  const details = document.getElementById("aiDetails").value.trim();
+
+  const consoleBox = document.getElementById("aiScanConsole");
+  const progressBar = document.getElementById("aiProgressBar");
+  const logList = document.getElementById("aiLogList");
+  const statusTag = document.getElementById("scanStatusTag");
+  const guidanceBox = document.getElementById("aiGuidanceBox");
+  const guidanceContent = document.getElementById("aiGuidanceContent");
+
+  consoleBox.classList.remove("hidden");
+  guidanceBox.classList.add("hidden");
+  logList.innerHTML = "";
+  progressBar.style.width = "10%";
+  statusTag.textContent = "AI SCANNING...";
+  statusTag.className = "status-scanning";
+
+  const steps = [
+    { pct: "30%", text: `Identity verified (${maskId(idNum)}) & address proof logged.` },
+    { pct: "65%", text: `Computing media fingerprint & flagging across ${platform}, Instagram & X...` },
+    { pct: "100%", text: "Viral media hash restricted! Further resharing & public display blocked in simulation." }
+  ];
+
+  const fallbackAdvice = [
+    "Preserve original screenshots, URLs, timestamps, and screen recordings without altering file metadata.",
+    "Report directly on the platform's non-consensual/impersonation tool and dial 1930 if extortion or financial threat occurs.",
+    "Track Case ID in the portal and share any new mirror links with the assigned Nodal Officer."
+  ];
+
+  const advicePromise = generateAiGuidance(
+    `Issue: ${problemType} on ${platform}. Context: ${details}`,
+    fallbackAdvice
+  );
+
+  steps.forEach((step, idx) => {
+    setTimeout(async () => {
+      progressBar.style.width = step.pct;
+      const li = document.createElement("li");
+      li.innerHTML = `<i class="fa-solid fa-check"></i> ${step.text}`;
+      logList.appendChild(li);
+
+      if (idx === steps.length - 1) {
+        statusTag.textContent = "RESTRICTED & BLOCKED";
+        statusTag.className = "status-blocked";
+
+        const id = "AI-" + Math.floor(1000 + Math.random() * 9000);
+        cases.unshift({
+          id,
+          type: `AI Shield • ${problemType}`,
+          applicant: `${name} (${maskId(idNum)})`,
+          location: platform,
+          status: "Restricted & Closed",
+          deadline: Date.now(),
+          closed: true,
+          createdAt: new Date().toLocaleString(),
+          closedAt: new Date().toLocaleString(),
+          handledBy: "AI Cyber Hash Engine",
+          summary: "AI media hash restricted & logged for cyber review."
+        });
+        saveCases();
+        renderAllCases();
+
+        const points = await advicePromise;
+        guidanceContent.innerHTML = `<ul>${points.map(p => `<li>${p}</li>`).join("")}</ul>`;
+        guidanceBox.classList.remove("hidden");
+        showToast(`AI Shield restricted viral media (#${id})!`);
+      }
+    }, (idx + 1) * 800);
+  });
+
+  this.reset();
+});
+
+// Feedback Form
+document.getElementById("feedbackForm").addEventListener("submit", function(e) {
+  e.preventDefault();
+  const name = document.getElementById("fbName").value.trim();
+  const email = document.getElementById("fbEmail").value.trim();
+  const phone = document.getElementById("fbPhone").value.trim();
+  const message = document.getElementById("fbMessage").value.trim();
+
+  feedbacks.unshift({
+    name,
+    email,
+    phone,
+    message,
+    time: new Date().toLocaleString()
+  });
+  saveFeedbacks();
+  renderFeedbacks();
+  this.reset();
+  showToast(`Thank you, ${name}! Your feedback has been recorded.`);
+});
+
+renderAllCases();
+renderFeedbacks();
