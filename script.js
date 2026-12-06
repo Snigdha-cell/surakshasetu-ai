@@ -244,13 +244,13 @@ window.openCaseDetailModal = function(caseId) {
   if (item.evidence && item.evidence.dataUrl) {
     if (item.evidence.type.startsWith("video/")) {
       mediaHtml = `
-        <video controls src="${item.evidence.dataUrl}" style="width:100%; max-height:340px; border-radius:8px; margin-top:6px;"></video>
-        <p style="font-size:0.8rem; color:#475569; margin-top:4px;">Video File: ${item.evidence.name}</p>
+        <video controls src="${item.evidence.dataUrl}" style="width:100%; max-height:360px; border-radius:10px; margin-top:6px; background:#000;"></video>
+        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Video File: ${item.evidence.name}</p>
       `;
     } else if (item.evidence.type.startsWith("image/")) {
       mediaHtml = `
-        <img src="${item.evidence.dataUrl}" alt="Uploaded Evidence" style="width:100%; max-height:360px; object-fit:contain; border-radius:8px; margin-top:6px; background:#f8fafc;" />
-        <p style="font-size:0.8rem; color:#475569; margin-top:4px;">Photo File: ${item.evidence.name}</p>
+        <img src="${item.evidence.dataUrl}" alt="Uploaded Evidence" style="width:100%; max-height:380px; object-fit:contain; border-radius:10px; margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0;" />
+        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Photo File: ${item.evidence.name}</p>
       `;
     } else {
       mediaHtml = `<p style="font-size:0.85rem; color:#334155;">Attached file: ${item.evidence.name}</p>`;
@@ -265,9 +265,9 @@ window.openCaseDetailModal = function(caseId) {
     <p><strong>Logged At:</strong> ${item.createdAt || "Recorded"}</p>
     <p><strong>Status:</strong> ${item.closed ? `Resolved & Closed (${item.closedAt || "Within 24h"})` : "24-Hour Action Active"}</p>
     <p><strong>Handled By:</strong> ${item.handledBy || "Nodal Officer Queue"}</p>
-    <p style="margin-top:8px;"><strong>Full Complaint Details:</strong></p>
-    <p style="background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0; white-space:pre-wrap;">${item.fullDetails || item.summary}</p>
-    <p style="margin-top:10px;"><strong>Uploaded Photo / Video:</strong></p>
+    <p style="margin-top:10px;"><strong>Full Complaint Details:</strong></p>
+    <p style="background:#f8fafc; padding:12px; border-radius:10px; border:1px solid #e2e8f0; white-space:pre-wrap;">${item.fullDetails || item.summary}</p>
+    <p style="margin-top:12px;"><strong>Uploaded Photo / Video Evidence:</strong></p>
     ${mediaHtml}
   `;
   document.getElementById("caseDetailModal").classList.remove("hidden");
@@ -290,7 +290,7 @@ window.openReceiptModal = function(caseId) {
     <p><strong>Status:</strong> ${item.closed ? `Resolved & Closed (${item.closedAt || "Within 24h"})` : "24-Hour Action Active"}</p>
     <p><strong>Handled By:</strong> ${item.handledBy || "Nodal Officer Queue"}</p>
     <p><strong>Summary / Action Log:</strong> ${item.summary}</p>
-    <p style="font-size:0.8rem; color:#64748b; margin-top:10px;">SurakshaSetu AI Prototype • 24-Hour SLA Accountability Slip</p>
+    <p style="font-size:0.8rem; color:#64748b; margin-top:10px;">SurakshaSetu AI • 24-Hour SLA Accountability Slip</p>
   `;
   document.getElementById("receiptModal").classList.remove("hidden");
 };
@@ -412,7 +412,7 @@ function renderPoliceCases() {
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
-        ${hasMedia ? `<p style="font-size:0.78rem; color:#2563eb; margin-top:6px;"><i class="fa-solid fa-paperclip"></i> Media attached (${item.evidence.name})</p>` : ''}
+        ${hasMedia ? `<span class="media-chip"><i class="fa-solid fa-paperclip"></i> ${item.evidence.name}</span>` : ''}
       </div>
       <div>
         <div class="timer-box" id="pol-timer-${idx}">
