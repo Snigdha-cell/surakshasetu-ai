@@ -13,7 +13,9 @@
   <!-- Top Navigation -->
   <header class="navbar">
     <div class="brand">
-      <i class="fa-solid fa-shield-halved brand-icon"></i>
+      <div class="brand-badge">
+        <i class="fa-solid fa-shield-halved"></i>
+      </div>
       <div>
         <span class="brand-name">SurakshaSetu AI</span>
         <span id="roleSubtitle" class="role-subtitle">Public Citizen Mode • Zero-Suppression e-FIR</span>
@@ -34,32 +36,36 @@
   <main id="publicView">
     <section class="hero">
       <div class="hero-content">
-        <span class="badge">24-Hour Accountability • Zero-Suppression e-FIR</span>
-        <h1>Fast, Transparent Citizen Safety & AI Media Protection</h1>
-        <p>
-          File an e-FIR from anywhere, flag morphed or non-consensual media with AI Shield,
-          and track every case against a strict 24-hour action window.
-        </p>
+        <div class="hero-left">
+          <span class="badge"><i class="fa-solid fa-bolt"></i> 24-Hour SLA Accountability • Real-Time Cloud Sync</span>
+          <h1>Citizen Safety, Zero-Suppression e-FIR & AI Media Shield</h1>
+          <p>
+            Submit complaints with photo/video proof from any device, flag morphed or non-consensual
+            media with AI Shield, and track every case live with strict 24-hour accountability.
+          </p>
 
-        <div class="hero-stats">
-          <div class="stat-card">
-            <strong id="statTotalCases">0</strong>
-            <span>Total Cases</span>
-          </div>
-          <div class="stat-card">
-            <strong id="statActiveCases">0</strong>
-            <span>Active (24h SLA)</span>
-          </div>
-          <div class="stat-card">
-            <strong id="statClosedCases">0</strong>
-            <span>Resolved & Closed</span>
+          <div class="api-key-box">
+            <input type="password" id="geminiApiKey" placeholder="Optional: Paste Gemini API Key for live AI guidance" />
+            <button type="button" class="btn-secondary" onclick="saveApiKey()">Save Key</button>
           </div>
         </div>
 
-        <!-- Optional Gemini API Key Bar -->
-        <div class="api-key-box">
-          <input type="password" id="geminiApiKey" placeholder="Optional: Paste Gemini API Key for live AI guidance" />
-          <button type="button" class="btn-secondary" onclick="saveApiKey()">Save Key</button>
+        <div class="hero-stats">
+          <div class="stat-card">
+            <span class="stat-label">Total Logged Cases</span>
+            <strong id="statTotalCases">0</strong>
+            <small>Synced across devices</small>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Active (24h SLA)</span>
+            <strong id="statActiveCases">0</strong>
+            <small>Action underway</small>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Resolved & Closed</span>
+            <strong id="statClosedCases">0</strong>
+            <small>Within SLA window</small>
+          </div>
         </div>
       </div>
     </section>
@@ -67,9 +73,15 @@
     <!-- Forms Section -->
     <section class="section forms-grid">
       <!-- e-FIR Form -->
-      <div class="card">
-        <h2><i class="fa-solid fa-file-shield"></i> File an e-FIR</h2>
-        <p class="card-desc">Submit complaint details and optional photo/video proof directly to the queue.</p>
+      <div class="card elevated-card">
+        <div class="card-header-row">
+          <div>
+            <h2><i class="fa-solid fa-file-shield text-blue"></i> File an e-FIR</h2>
+            <p class="card-desc">Direct citizen reporting with complete details & media evidence.</p>
+          </div>
+          <span class="pill-tag">24h Timer</span>
+        </div>
+
         <form id="firForm">
           <div class="form-group">
             <label for="firName">Full Name</label>
@@ -109,24 +121,30 @@
 
           <div class="form-group">
             <label for="firDetails">Full Complaint Details</label>
-            <textarea id="firDetails" rows="4" required placeholder="Describe what happened, dates, links, and key facts..."></textarea>
+            <textarea id="firDetails" rows="4" required placeholder="Write complete incident details, timeline, links, and facts..."></textarea>
           </div>
 
           <div class="form-group">
             <label for="firEvidence">Attach Photo or Video Evidence (Optional)</label>
-            <input type="file" id="firEvidence" accept="image/*,video/*" />
+            <input type="file" id="firEvidence" accept="image/*,video/*" class="file-input" />
           </div>
 
-          <button type="submit" class="btn-primary">
-            <i class="fa-solid fa-paper-plane"></i> Submit e-FIR
+          <button type="submit" class="btn-primary full-width">
+            <i class="fa-solid fa-paper-plane"></i> Submit e-FIR & Start 24h SLA
           </button>
         </form>
       </div>
 
       <!-- AI Viral Shield Form -->
-      <div class="card">
-        <h2><i class="fa-solid fa-wand-magic-sparkles"></i> AI Viral Shield</h2>
-        <p class="card-desc">Flag morphed media, deepfakes, or viral misuse and receive safety steps.</p>
+      <div class="card elevated-card">
+        <div class="card-header-row">
+          <div>
+            <h2><i class="fa-solid fa-wand-magic-sparkles text-indigo"></i> AI Viral Shield</h2>
+            <p class="card-desc">Flag morphed media, deepfakes, or viral misuse & get instant guidance.</p>
+          </div>
+          <span class="pill-tag pill-indigo">AI Protection</span>
+        </div>
+
         <form id="aiShieldForm">
           <div class="form-row">
             <div class="form-group">
@@ -156,22 +174,22 @@
 
           <div class="form-group">
             <label for="aiDetails">Context & Links</label>
-            <textarea id="aiDetails" rows="3" required placeholder="Share context, profile URLs, or timeline..."></textarea>
+            <textarea id="aiDetails" rows="3" required placeholder="Share full context, URLs, or timeline..."></textarea>
           </div>
 
           <div class="form-group">
             <label for="aiEvidence">Attach Screenshot / Photo / Video (Optional)</label>
-            <input type="file" id="aiEvidence" accept="image/*,video/*" />
+            <input type="file" id="aiEvidence" accept="image/*,video/*" class="file-input" />
           </div>
 
-          <button type="submit" class="btn-primary">
+          <button type="submit" class="btn-primary full-width">
             <i class="fa-solid fa-shield"></i> Scan & Restrict Media
           </button>
         </form>
 
         <div id="aiScanConsole" class="scan-console hidden">
           <div class="scan-header">
-            <strong>AI Shield Scanner</strong>
+            <strong><i class="fa-solid fa-radar"></i> AI Shield Scanner</strong>
             <span id="scanStatusTag" class="status-scanning">SCANNING</span>
           </div>
           <div class="progress-track">
@@ -190,22 +208,23 @@
     <section id="public-tracker" class="section">
       <div class="section-header">
         <div>
-          <h2>Live Case Tracker</h2>
-          <p>Real-time status synced across devices with 24-hour SLA countdowns.</p>
+          <h2><i class="fa-solid fa-clock-rotate-left text-blue"></i> Live Case Tracker</h2>
+          <p>Real-time status synced across devices with live 24-hour countdowns.</p>
         </div>
         <div class="filter-bar">
           <button class="filter-btn active" onclick="setCaseFilter('ALL', this)">All</button>
           <button class="filter-btn" onclick="setCaseFilter('ACTIVE', this)">Active</button>
           <button class="filter-btn" onclick="setCaseFilter('CLOSED', this)">Closed</button>
-          <input type="text" id="caseSearchInput" class="search-input" placeholder="Search ID, category, place..." oninput="renderAllCases()" />
+          <input type="text" id="caseSearchInput" class="search-input" placeholder="Search ID, category, details..." oninput="renderAllCases()" />
         </div>
       </div>
       <div id="publicCasesContainer" class="cases-grid"></div>
     </section>
 
     <!-- Feedback Section -->
-    <section class="section card">
-      <h2><i class="fa-solid fa-comment-dots"></i> Citizen Feedback</h2>
+    <section class="section card elevated-card">
+      <h2><i class="fa-solid fa-comment-dots text-blue"></i> Citizen Feedback</h2>
+      <p class="card-desc">Share suggestions on portal responsiveness and rapid action.</p>
       <form id="feedbackForm" class="feedback-form">
         <div class="form-row">
           <div class="form-group">
@@ -232,9 +251,9 @@
 
   <!-- POLICE OFFICER VIEW -->
   <section id="policeView" class="section hidden">
-    <div class="police-topbar card">
+    <div class="police-topbar card elevated-card">
       <div>
-        <h2><i class="fa-solid fa-user-shield"></i> Police Nodal Command Desk</h2>
+        <h2><i class="fa-solid fa-user-shield text-blue"></i> Police Nodal Command Desk</h2>
         <p id="activeOfficerBadge" class="officer-badge">Officer Session Active</p>
       </div>
       <button class="btn-danger" onclick="logoutPolice()">
@@ -242,12 +261,12 @@
       </button>
     </div>
 
-    <div class="section">
-      <h3>Incoming & Active Cases (Full Details + Evidence)</h3>
+    <div class="section no-side-pad">
+      <h3 class="sub-heading">Incoming & Active Cases (Full Details + Uploaded Media)</h3>
       <div id="policeCasesContainer" class="cases-grid"></div>
     </div>
 
-    <div class="card section">
+    <div class="card elevated-card section no-side-pad">
       <h3>Citizen Feedback Log</h3>
       <div id="feedbackListContainer" class="feedback-list"></div>
     </div>
@@ -297,7 +316,7 @@
             <input type="password" id="regOfficerPin" required placeholder="4-digit PIN" />
           </div>
         </div>
-        <button type="submit" class="btn-primary">Register & Enter Desk</button>
+        <button type="submit" class="btn-primary full-width">Register & Enter Desk</button>
       </form>
     </div>
   </div>
@@ -306,7 +325,7 @@
   <div id="caseDetailModal" class="modal hidden">
     <div class="modal-content modal-wide">
       <span class="close-btn" onclick="closeCaseDetailModal()">&times;</span>
-      <h3><i class="fa-solid fa-folder-open"></i> Complete Case File & Uploaded Media</h3>
+      <h3><i class="fa-solid fa-folder-open text-blue"></i> Complete Case File & Evidence</h3>
       <div id="caseDetailContent" class="detail-body"></div>
     </div>
   </div>
@@ -315,8 +334,8 @@
   <div id="receiptModal" class="modal hidden">
     <div class="modal-content">
       <span class="close-btn" onclick="closeReceiptModal()">&times;</span>
-      <h3>Case Acknowledgement Slip</h3>
-      <div id="receiptContent"></div>
+      <h3><i class="fa-solid fa-file-contract text-blue"></i> Case Acknowledgement Slip</h3>
+      <div id="receiptContent" class="detail-body"></div>
     </div>
   </div>
 
