@@ -50,7 +50,8 @@ const defaultOfficers = [
 const DB_URL = "https://surakshasetu-ai-default-rtdb.asia-southeast1.firebasedatabase.app";
 const CLOUD_ENABLED = Boolean(DB_URL);
 const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB limit
-const INLINE_CLOUD_LIMIT = 700 * 1024; // <= 700 KB can embed in cloud JSON directly
+const INLINE_CLOUD_LIMIT = 900 * 1024; // <= 900 KB raw file embeds directly
+const MAX_CLOUD_DATAURL_CHARS = 1400 * 1024; // ~1.4 MB compressed base64 limit for cross-device view
 
 // IndexedDB for large files up to 100 MB without blocking UI or localStorage
 function openMediaDb() {
@@ -122,7 +123,7 @@ function readSmallFileAsDataUrl(file) {
   });
 }
 
-function compressImageToDataUrl(file, maxWidth = 800, quality = 0.6) {
+function compressImageToDataUrl(file, maxWidth = 640, quality = 0.5) {
   return new Promise((resolve) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -160,10 +161,13 @@ async function prepareEvidence(file, caseId, tag = "media") {
   const savedLocalDb = await saveLargeMediaToDb(mediaId, file);
 
   let inlineDataUrl = null;
-  if (String(file.type || "").startsWith("image/")) {
-    inlineDataUrl = file.size <= INLINE_CLOUD_LIMIT
-      ? await readSmallFileAsDataUrl(file)
-      : await compressImageToDataUrl(file);
+  if (String(file.type || "").startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(file.name || "")) {
+    const compressed = await compressImageToDataUrl(file);
+    if (compressed && compressed.length <= MAX_CLOUD_DATAURL_CHARS) {
+      inlineDataUrl = compressed;
+    } else if (file.size <= INLINE_CLOUD_LIMIT) {
+      inlineDataUrl = await readSmallFileAsDataUrl(file);
+    }
   } else if (file.size <= INLINE_CLOUD_LIMIT) {
     inlineDataUrl = await readSmallFileAsDataUrl(file);
   }
@@ -229,14 +233,31 @@ function normalizeCase(raw, index = 0) {
   };
 }
 
+function normalizeFeedback(raw, index = 0) {
+  const safeId = raw && raw.id ? String(raw.id) : `FB-${Date.now()}-${index}`;
+  const ts = raw && typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp)
+    ? raw.timestamp
+    : Date.now();
+  return {
+    id: safeId,
+    name: raw && raw.name ? String(raw.name) : "Anonymous Citizen",
+    email: raw && raw.email ? String(raw.email) : "Not provided",
+    phone: raw && raw.phone ? String(raw.phone) : "Not provided",
+    message: raw && raw.message ? String(raw.message) : "",
+    timestamp: ts,
+    time: raw && raw.time ? String(raw.time) : new Date(ts).toLocaleString()
+  };
+}
+
 let cases = (JSON.parse(localStorage.getItem("surakshaCasesV8")) || defaultCases).map((c, i) => normalizeCase(c, i));
 let officers = JSON.parse(localStorage.getItem("surakshaOfficersV8")) || defaultOfficers;
-let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV8")) || [];
+let feedbacks = (JSON.parse(localStorage.getItem("surakshaFeedbackV8")) || []).map((f, i) => normalizeFeedback(f, i));
 
 let activeOfficer = null;
 let currentFilter = "ALL";
 let geminiApiKey = localStorage.getItem("surakshaGeminiKey") || "";
 let lastCloudSnapshot = "";
+let lastFeedbackSnapshot = "";
 
 const apiInputEl = document.getElementById("geminiApiKey");
 if (geminiApiKey && apiInputEl) {
@@ -247,7 +268,7 @@ function compactMediaForStorage(media) {
   if (!media) return null;
   return {
     ...media,
-    dataUrl: media.dataUrl && media.dataUrl.length <= 950 * 1024 ? media.dataUrl : null
+    dataUrl: media.dataUrl && media.dataUrl.length <= MAX_CLOUD_DATAURL_CHARS ? media.dataUrl : null
   };
 }
 
@@ -269,7 +290,11 @@ function saveOfficers() {
 }
 
 function saveFeedbacks() {
-  localStorage.setItem("surakshaFeedbackV8", JSON.stringify(feedbacks));
+  try {
+    localStorage.setItem("surakshaFeedbackV8", JSON.stringify(feedbacks));
+  } catch (err) {
+    console.warn("Feedback localStorage warning:", err);
+  }
 }
 
 // Quick Reason Button Helpers (6 e-FIR + 6 AI Shield)
@@ -357,6 +382,48 @@ async function syncCasesFromCloud() {
     }
   } catch (err) {
     console.error("Cloud sync failed:", err);
+  }
+}
+
+async function pushFeedbackToCloud(fbObj) {
+  const cleanFb = normalizeFeedback(fbObj);
+  saveFeedbacks();
+  if (!CLOUD_ENABLED) return false;
+
+  try {
+    const res = await fetch(`${DB_URL}/feedbacks/${encodeURIComponent(cleanFb.id)}.json`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cleanFb)
+    });
+    if (!res.ok) return false;
+    lastFeedbackSnapshot = "";
+    return true;
+  } catch (err) {
+    console.error("Feedback cloud push failed:", err);
+    return false;
+  }
+}
+
+async function syncFeedbacksFromCloud() {
+  if (!CLOUD_ENABLED) return;
+  try {
+    const res = await fetch(`${DB_URL}/feedbacks.json`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const snapshot = JSON.stringify(data || {});
+    if (snapshot === lastFeedbackSnapshot) return;
+    lastFeedbackSnapshot = snapshot;
+
+    if (data && typeof data === "object") {
+      feedbacks = Object.values(data)
+        .map((item, idx) => normalizeFeedback(item, idx))
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      saveFeedbacks();
+      renderFeedbacks();
+    }
+  } catch (err) {
+    console.error("Feedback cloud sync failed:", err);
   }
 }
 
@@ -451,6 +518,7 @@ function activateOfficerSession(officerObj) {
   document.getElementById("roleSubtitle").textContent = `Officer: ${officerObj.id} (${officerObj.station})`;
   document.getElementById("activeOfficerBadge").textContent = `${officerObj.name} • ${officerObj.id} (${officerObj.station})`;
   syncCasesFromCloud();
+  syncFeedbacksFromCloud();
   renderAllCases();
   renderFeedbacks();
 }
@@ -943,21 +1011,26 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
 });
 
 // Feedback Form
-document.getElementById("feedbackForm").addEventListener("submit", function(e) {
+document.getElementById("feedbackForm").addEventListener("submit", async function(e) {
   e.preventDefault();
   const name = document.getElementById("fbName").value.trim();
   const email = document.getElementById("fbEmail").value.trim();
   const phone = document.getElementById("fbPhone").value.trim();
   const message = document.getElementById("fbMessage").value.trim();
 
-  feedbacks.unshift({
+  const nowTs = Date.now();
+  const newFeedback = normalizeFeedback({
+    id: `FB-${nowTs}-${Math.floor(100 + Math.random() * 900)}`,
     name,
     email,
     phone,
     message,
-    time: new Date().toLocaleString()
+    timestamp: nowTs,
+    time: new Date(nowTs).toLocaleString()
   });
-  saveFeedbacks();
+
+  feedbacks.unshift(newFeedback);
+  await pushFeedbackToCloud(newFeedback);
   renderFeedbacks();
   this.reset();
   showToast(`Thank you, ${name}! Your feedback has been recorded.`);
@@ -966,4 +1039,8 @@ document.getElementById("feedbackForm").addEventListener("submit", function(e) {
 renderAllCases();
 renderFeedbacks();
 syncCasesFromCloud();
-setInterval(syncCasesFromCloud, 4000);
+syncFeedbacksFromCloud();
+setInterval(() => {
+  syncCasesFromCloud();
+  syncFeedbacksFromCloud();
+}, 4000);
