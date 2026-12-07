@@ -13,6 +13,7 @@ const defaultCases = [
     handledBy: "OFF-2026 (Cyber Nodal Unit)",
     fullDetails: "Morphed image flagged across social feeds and restricted within 24-hour window.",
     evidence: null,
+    addressProof: null,
     addressProofName: null,
     summary: "Media hash flagged & restricted across simulated feeds. Closed within 24h window."
   },
@@ -30,6 +31,7 @@ const defaultCases = [
     handledBy: "Pending Nodal Officer Action",
     fullDetails: "Assigned to Nodal Officer. Immediate verification & rapid response initiated.",
     evidence: null,
+    addressProof: null,
     addressProofName: null,
     summary: "Assigned to Nodal Officer. Immediate verification & rapid response initiated."
   }
@@ -120,19 +122,49 @@ function readSmallFileAsDataUrl(file) {
   });
 }
 
-async function prepareEvidence(file, caseId) {
+function compressImageToDataUrl(file, maxWidth = 1000, quality = 0.72) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxWidth) {
+        height = Math.round((height * maxWidth) / width);
+        width = maxWidth;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+async function prepareEvidence(file, caseId, tag = "media") {
   if (!file) return null;
   if (file.size > MAX_FILE_BYTES) {
-    showToast(`File exceeds 100 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB). Case submitted without file.`);
+    showToast(`File exceeds 100 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`);
     return null;
   }
 
   const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
-  const mediaId = `${caseId}-media`;
+  const mediaId = `${caseId}-${tag}`;
   const savedLocalDb = await saveLargeMediaToDb(mediaId, file);
 
   let inlineDataUrl = null;
-  if (file.size <= INLINE_CLOUD_LIMIT) {
+  if (String(file.type || "").startsWith("image/")) {
+    inlineDataUrl = file.size <= INLINE_CLOUD_LIMIT
+      ? await readSmallFileAsDataUrl(file)
+      : await compressImageToDataUrl(file);
+  } else if (file.size <= INLINE_CLOUD_LIMIT) {
     inlineDataUrl = await readSmallFileAsDataUrl(file);
   }
 
@@ -140,10 +172,23 @@ async function prepareEvidence(file, caseId) {
     mediaId,
     name: file.name,
     type: file.type || "application/octet-stream",
-    size: file.size,
+    size: inlineDataUrl ? inlineDataUrl.length : file.size,
     sizeLabel: `${sizeMb} MB`,
     storedInIndexedDb: savedLocalDb,
     dataUrl: inlineDataUrl
+  };
+}
+
+function sanitizeMediaObj(rawMedia, fallbackId) {
+  if (!rawMedia || typeof rawMedia !== "object") return null;
+  return {
+    mediaId: rawMedia.mediaId || fallbackId,
+    name: String(rawMedia.name || "Attached File"),
+    type: String(rawMedia.type || "application/octet-stream"),
+    size: Number(rawMedia.size || 0),
+    sizeLabel: rawMedia.sizeLabel || "",
+    storedInIndexedDb: Boolean(rawMedia.storedInIndexedDb),
+    dataUrl: rawMedia.dataUrl || null
   };
 }
 
@@ -158,17 +203,8 @@ function normalizeCase(raw, index = 0) {
       ? raw.createdTimestamp
       : Date.now();
 
-  const ev = raw && raw.evidence && typeof raw.evidence === "object"
-    ? {
-        mediaId: raw.evidence.mediaId || `${safeId}-media`,
-        name: String(raw.evidence.name || "Attached Evidence"),
-        type: String(raw.evidence.type || "application/octet-stream"),
-        size: Number(raw.evidence.size || 0),
-        sizeLabel: raw.evidence.sizeLabel || "",
-        storedInIndexedDb: Boolean(raw.evidence.storedInIndexedDb),
-        dataUrl: raw.evidence.dataUrl || null
-      }
-    : null;
+  const ev = sanitizeMediaObj(raw && raw.evidence, `${safeId}-media`);
+  const addrProof = sanitizeMediaObj(raw && raw.addressProof, `${safeId}-address`);
 
   return {
     id: safeId,
@@ -183,7 +219,10 @@ function normalizeCase(raw, index = 0) {
     createdAt: raw && raw.createdAt ? String(raw.createdAt) : new Date(validCreated).toLocaleString(),
     closedAt: raw && raw.closedAt ? String(raw.closedAt) : null,
     handledBy: raw && raw.handledBy ? String(raw.handledBy) : "Assigned to Nodal Officer Queue",
-    addressProofName: raw && raw.addressProofName ? String(raw.addressProofName) : null,
+    addressProof: addrProof,
+    addressProofName: raw && raw.addressProofName
+      ? String(raw.addressProofName)
+      : (addrProof ? addrProof.name : null),
     fullDetails: raw && raw.fullDetails ? String(raw.fullDetails) : (raw && raw.summary ? String(raw.summary) : "Details logged."),
     evidence: ev,
     summary: raw && raw.summary ? String(raw.summary) : "Case logged for 24-hour action."
@@ -204,12 +243,20 @@ if (geminiApiKey && apiInputEl) {
   apiInputEl.value = geminiApiKey;
 }
 
+function compactMediaForStorage(media) {
+  if (!media) return null;
+  return {
+    ...media,
+    dataUrl: media.dataUrl && media.dataUrl.length <= 950 * 1024 ? media.dataUrl : null
+  };
+}
+
 function saveCasesLocal() {
   try {
-    // Strip large inline base64 before localStorage write so quota never fails
     const lightweight = cases.map(c => ({
       ...c,
-      evidence: c.evidence ? { ...c.evidence, dataUrl: c.evidence.size <= INLINE_CLOUD_LIMIT ? c.evidence.dataUrl : null } : null
+      evidence: compactMediaForStorage(c.evidence),
+      addressProof: compactMediaForStorage(c.addressProof)
     }));
     localStorage.setItem("surakshaCasesV8", JSON.stringify(lightweight));
   } catch (err) {
@@ -253,20 +300,10 @@ async function pushCaseToCloud(caseObj) {
   saveCasesLocal();
   if (!CLOUD_ENABLED) return false;
 
-  // Keep payload compact for Firebase Realtime Database
   const cloudPayload = {
     ...cleanCase,
-    evidence: cleanCase.evidence
-      ? {
-          mediaId: cleanCase.evidence.mediaId,
-          name: cleanCase.evidence.name,
-          type: cleanCase.evidence.type,
-          size: cleanCase.evidence.size,
-          sizeLabel: cleanCase.evidence.sizeLabel,
-          storedInIndexedDb: cleanCase.evidence.storedInIndexedDb,
-          dataUrl: cleanCase.evidence.size <= INLINE_CLOUD_LIMIT ? cleanCase.evidence.dataUrl : null
-        }
-      : null
+    evidence: compactMediaForStorage(cleanCase.evidence),
+    addressProof: compactMediaForStorage(cleanCase.addressProof)
   };
 
   try {
@@ -304,10 +341,12 @@ async function syncCasesFromCloud() {
         .map((item, idx) => {
           const norm = normalizeCase(item, idx);
           const prev = existingById.get(norm.id);
-          if (prev && prev.evidence && prev.evidence.storedInIndexedDb && norm.evidence) {
-            norm.evidence.storedInIndexedDb = true;
-            if (!norm.evidence.dataUrl && prev.evidence.dataUrl) {
+          if (prev) {
+            if (prev.evidence && norm.evidence && !norm.evidence.dataUrl && prev.evidence.dataUrl) {
               norm.evidence.dataUrl = prev.evidence.dataUrl;
+            }
+            if (prev.addressProof && norm.addressProof && !norm.addressProof.dataUrl && prev.addressProof.dataUrl) {
+              norm.addressProof.dataUrl = prev.addressProof.dataUrl;
             }
           }
           return norm;
@@ -458,37 +497,53 @@ window.setCaseFilter = function(filterName, btnEl) {
   renderAllCases();
 };
 
-window.openCaseDetailModal = async function(caseId) {
-  const item = cases.find(c => c.id === caseId);
-  if (!item) return;
+async function renderMediaBlock(mediaObj, emptyText, labelPrefix) {
+  if (!mediaObj) return `<p style="color:#64748b;">${emptyText}</p>`;
 
-  let mediaHtml = `<p style="color:#64748b;">No photo or video uploaded with this case.</p>`;
-  let srcToRender = item.evidence && item.evidence.dataUrl ? item.evidence.dataUrl : null;
-  let fileLabel = item.evidence ? `${item.evidence.name}${item.evidence.sizeLabel ? ` (${item.evidence.sizeLabel})` : ""}` : "";
+  let srcToRender = mediaObj.dataUrl || null;
+  let fileLabel = `${mediaObj.name}${mediaObj.sizeLabel ? ` (${mediaObj.sizeLabel})` : ""}`;
 
-  if (!srcToRender && item.evidence && item.evidence.mediaId) {
-    const localMedia = await getLargeMediaUrlFromDb(item.evidence.mediaId);
+  if (!srcToRender && mediaObj.mediaId) {
+    const localMedia = await getLargeMediaUrlFromDb(mediaObj.mediaId);
     if (localMedia && localMedia.objectUrl) {
       srcToRender = localMedia.objectUrl;
       fileLabel = `${localMedia.name} (${(localMedia.size / (1024 * 1024)).toFixed(2)} MB)`;
     }
   }
 
-  if (item.evidence) {
-    if (srcToRender && String(item.evidence.type || "").startsWith("video/")) {
-      mediaHtml = `
-        <video controls src="${srcToRender}" style="width:100%; max-height:360px; border-radius:10px; margin-top:6px; background:#000;"></video>
-        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Video File: ${fileLabel}</p>
-      `;
-    } else if (srcToRender && String(item.evidence.type || "").startsWith("image/")) {
-      mediaHtml = `
-        <img src="${srcToRender}" alt="Uploaded Evidence" style="width:100%; max-height:380px; object-fit:contain; border-radius:10px; margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0;" />
-        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Photo File: ${fileLabel}</p>
-      `;
-    } else {
-      mediaHtml = `<p style="font-size:0.85rem; color:#334155;">Attached file: ${fileLabel} (stored locally on uploading device if over 700 KB)</p>`;
-    }
+  const lowerType = String(mediaObj.type || "").toLowerCase();
+  const looksLikeImage = lowerType.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(mediaObj.name || "");
+  const looksLikeVideo = lowerType.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(mediaObj.name || "");
+
+  if (srcToRender && looksLikeVideo) {
+    return `
+      <video controls src="${srcToRender}" style="width:100%; max-height:360px; border-radius:10px; margin-top:6px; background:#000;"></video>
+      <p style="font-size:0.8rem; color:#475569; margin-top:5px;">${labelPrefix}: ${fileLabel}</p>
+    `;
   }
+  if (srcToRender && looksLikeImage) {
+    return `
+      <img src="${srcToRender}" alt="${labelPrefix}" style="width:100%; max-height:380px; object-fit:contain; border-radius:10px; margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0;" />
+      <p style="font-size:0.8rem; color:#475569; margin-top:5px;">${labelPrefix}: ${fileLabel}</p>
+    `;
+  }
+  return `<p style="font-size:0.85rem; color:#334155;">${labelPrefix}: ${fileLabel}</p>`;
+}
+
+window.openCaseDetailModal = async function(caseId) {
+  const item = cases.find(c => c.id === caseId);
+  if (!item) return;
+
+  const evidenceHtml = await renderMediaBlock(
+    item.evidence,
+    "No photo or video uploaded in the Evidence field for this case.",
+    "Evidence File"
+  );
+  const addressHtml = await renderMediaBlock(
+    item.addressProof,
+    item.addressProofName ? `Address Proof File: ${item.addressProofName}` : "No address proof uploaded.",
+    "Address Proof"
+  );
 
   document.getElementById("caseDetailContent").innerHTML = `
     <p><strong>Case ID:</strong> ${item.id}</p>
@@ -499,11 +554,12 @@ window.openCaseDetailModal = async function(caseId) {
     <p><strong>Logged At:</strong> ${item.createdAt || "Recorded"}</p>
     <p><strong>Status:</strong> ${item.closed ? `Resolved & Closed (${item.closedAt || "Within 24h"})` : "24-Hour Action Active"}</p>
     <p><strong>Handled By:</strong> ${item.handledBy || "Nodal Officer Queue"}</p>
-    ${item.addressProofName ? `<p><strong>Address Proof File:</strong> ${item.addressProofName}</p>` : ""}
     <p style="margin-top:10px;"><strong>Full Complaint Details:</strong></p>
     <p style="background:#f8fafc; padding:12px; border-radius:10px; border:1px solid #e2e8f0; white-space:pre-wrap;">${item.fullDetails || item.summary}</p>
     <p style="margin-top:12px;"><strong>Uploaded Photo / Video Evidence (Up to 100 MB):</strong></p>
-    ${mediaHtml}
+    ${evidenceHtml}
+    <p style="margin-top:12px;"><strong>Uploaded Address Proof:</strong></p>
+    ${addressHtml}
   `;
   document.getElementById("caseDetailModal").classList.remove("hidden");
 };
@@ -631,8 +687,9 @@ function renderPoliceCases() {
   container.innerHTML = "";
 
   cases.forEach((item, idx) => {
-    const hasMedia = Boolean(item.evidence && item.evidence.name);
-    const sizeInfo = item.evidence && item.evidence.sizeLabel ? ` (${item.evidence.sizeLabel})` : "";
+    const mediaRef = item.evidence || item.addressProof;
+    const hasMedia = Boolean(mediaRef && mediaRef.name);
+    const sizeInfo = mediaRef && mediaRef.sizeLabel ? ` (${mediaRef.sizeLabel})` : "";
     const card = document.createElement("div");
     card.className = "case-card";
     card.innerHTML = `
@@ -648,7 +705,7 @@ function renderPoliceCases() {
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
-        ${hasMedia ? `<span class="media-badge"><i class="fa-solid fa-photo-film"></i> ${item.evidence.name}${sizeInfo}</span>` : ''}
+        ${hasMedia ? `<span class="media-badge"><i class="fa-solid fa-photo-film"></i> ${mediaRef.name}${sizeInfo}</span>` : ''}
       </div>
       <div>
         <div class="timer-box" id="pol-timer-${idx}">
@@ -754,10 +811,12 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
   const category = document.getElementById("firCategory").value;
   const location = document.getElementById("firLocation").value.trim();
   const details = document.getElementById("firDetails").value.trim();
-  const addressProofName = document.getElementById("firAddressProof")?.files?.[0]?.name || null;
 
   const caseId = "SS-2026-" + Math.floor(1000 + Math.random() * 9000);
-  const evidence = await prepareEvidence(document.getElementById("firEvidence")?.files?.[0], caseId);
+  const addressProofFile = document.getElementById("firAddressProof")?.files?.[0];
+  const addressProof = await prepareEvidence(addressProofFile, caseId, "address");
+  const addressProofName = addressProofFile ? addressProofFile.name : null;
+  const evidence = await prepareEvidence(document.getElementById("firEvidence")?.files?.[0], caseId, "evidence");
 
   const newCase = normalizeCase({
     id: caseId,
@@ -772,6 +831,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
     createdAt: new Date().toLocaleString(),
     closedAt: null,
     handledBy: "Assigned to Nodal Officer Queue",
+    addressProof,
     addressProofName,
     fullDetails: details,
     evidence,
@@ -795,10 +855,12 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
   const problemType = document.getElementById("aiProblemType").value;
   const platform = document.getElementById("aiPlatform").value.trim() || "Social Platforms";
   const details = document.getElementById("aiDetails").value.trim();
-  const addressProofName = document.getElementById("aiAddressProof")?.files?.[0]?.name || null;
 
   const id = "AI-" + Math.floor(1000 + Math.random() * 9000);
-  const evidence = await prepareEvidence(document.getElementById("aiMediaEvidence")?.files?.[0], id);
+  const addressProofFile = document.getElementById("aiAddressProof")?.files?.[0];
+  const addressProof = await prepareEvidence(addressProofFile, id, "address");
+  const addressProofName = addressProofFile ? addressProofFile.name : null;
+  const evidence = await prepareEvidence(document.getElementById("aiMediaEvidence")?.files?.[0], id, "evidence");
 
   const consoleBox = document.getElementById("aiScanConsole");
   const progressBar = document.getElementById("aiProgressBar");
@@ -854,6 +916,7 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
           createdAt: new Date().toLocaleString(),
           closedAt: new Date().toLocaleString(),
           handledBy: "AI Cyber Hash Engine",
+          addressProof,
           addressProofName,
           fullDetails: details,
           evidence,
