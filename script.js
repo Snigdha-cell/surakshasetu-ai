@@ -122,7 +122,7 @@ function readSmallFileAsDataUrl(file) {
   });
 }
 
-function compressImageToDataUrl(file, maxWidth = 1000, quality = 0.72) {
+function compressImageToDataUrl(file, maxWidth = 800, quality = 0.6) {
   return new Promise((resolve) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -527,7 +527,11 @@ async function renderMediaBlock(mediaObj, emptyText, labelPrefix) {
       <p style="font-size:0.8rem; color:#475569; margin-top:5px;">${labelPrefix}: ${fileLabel}</p>
     `;
   }
-  return `<p style="font-size:0.85rem; color:#334155;">${labelPrefix}: ${fileLabel}</p>`;
+
+  return `
+    <p style="font-size:0.85rem; color:#334155;">${labelPrefix}: <strong>${fileLabel}</strong></p>
+    <p style="font-size:0.78rem; color:#64748b;">Preview is stored on the device where it was uploaded if larger than cloud preview limit.</p>
+  `;
 }
 
 window.openCaseDetailModal = async function(caseId) {
