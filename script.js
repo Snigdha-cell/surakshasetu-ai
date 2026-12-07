@@ -663,6 +663,21 @@ window.closeReceiptModal = function() {
 };
 
 // Police Actions
+window.assignCaseToMe = async function(caseId) {
+  if (!activeOfficer) return;
+  const idx = cases.findIndex(c => c.id === caseId);
+  if (idx === -1) return;
+
+  const ownerLabel = `${activeOfficer.id} (${activeOfficer.station})`;
+  cases[idx].handledBy = ownerLabel;
+  if (!String(cases[idx].summary || "").includes(activeOfficer.id)) {
+    cases[idx].summary = `Claimed by ${ownerLabel}. ${cases[idx].summary || ""}`.trim();
+  }
+  await pushCaseToCloud(cases[idx]);
+  renderAllCases();
+  showToast(`Case ${caseId} assigned to ${activeOfficer.id}`);
+};
+
 window.addPoliceAction = async function(caseId) {
   if (!activeOfficer) return;
   const idx = cases.findIndex(c => c.id === caseId);
@@ -738,6 +753,9 @@ function renderPublicCases() {
         <p style="font-size:0.84rem; color:#475569; margin-bottom:6px;">
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
+        <p style="font-size:0.84rem; color:#475569; margin-bottom:6px;">
+          <strong>Handled By:</strong> ${item.handledBy || "Assigned to Nodal Officer Queue"}
+        </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
       </div>
       <div>
@@ -762,6 +780,7 @@ function renderPoliceCases() {
     const mediaRef = item.evidence || item.addressProof;
     const hasMedia = Boolean(mediaRef && mediaRef.name);
     const sizeInfo = mediaRef && mediaRef.sizeLabel ? ` (${mediaRef.sizeLabel})` : "";
+    const alreadyAssignedToMe = activeOfficer && String(item.handledBy || "").startsWith(activeOfficer.id);
     const card = document.createElement("div");
     card.className = "case-card";
     card.innerHTML = `
@@ -776,6 +795,9 @@ function renderPoliceCases() {
         <p style="font-size:0.84rem; color:#475569; margin-bottom:6px;">
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
+        <p style="font-size:0.84rem; color:#1e293b; margin-bottom:6px;">
+          <strong>Handled By:</strong> ${item.handledBy || "Assigned to Nodal Officer Queue"}
+        </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
         ${hasMedia ? `<span class="media-badge"><i class="fa-solid fa-photo-film"></i> ${mediaRef.name}${sizeInfo}</span>` : ''}
       </div>
@@ -786,6 +808,7 @@ function renderPoliceCases() {
         <div class="card-actions">
           <button class="btn-detail-view" onclick="openCaseDetailModal('${item.id}')"><i class="fa-solid fa-eye"></i> Full Details & Media</button>
           ${!item.closed ? `
+            <button class="btn-action-note" onclick="assignCaseToMe('${item.id}')"><i class="fa-solid fa-user-check"></i> ${alreadyAssignedToMe ? 'Assigned to Me' : 'Claim / Assign to Me'}</button>
             <button class="btn-action-note" onclick="addPoliceAction('${item.id}')"><i class="fa-solid fa-pen"></i> Log Immediate Action</button>
             <button class="btn-close-case" onclick="closeCaseByOfficer('${item.id}')"><i class="fa-solid fa-check"></i> Close Case (Within 24h)</button>
           ` : ''}
