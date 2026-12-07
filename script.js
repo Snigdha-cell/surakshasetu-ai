@@ -48,13 +48,45 @@ const defaultOfficers = [
 const DB_URL = "https://surakshasetu-ai-default-rtdb.firebaseio.com";
 const CLOUD_ENABLED = Boolean(DB_URL);
 
-let cases = JSON.parse(localStorage.getItem("surakshaCasesV7")) || defaultCases;
+function normalizeCase(raw, index = 0) {
+  const safeId = raw && raw.id ? String(raw.id) : `SS-2026-${1000 + index}`;
+  const validDeadline =
+    raw && typeof raw.deadline === "number" && Number.isFinite(raw.deadline)
+      ? raw.deadline
+      : Date.now() + 24 * 60 * 60 * 1000;
+  const validCreated =
+    raw && typeof raw.createdTimestamp === "number" && Number.isFinite(raw.createdTimestamp)
+      ? raw.createdTimestamp
+      : Date.now();
+
+  return {
+    id: safeId,
+    type: raw && raw.type ? String(raw.type) : "e-FIR • General Complaint",
+    applicant: raw && raw.applicant ? String(raw.applicant) : "Verified Citizen",
+    phone: raw && raw.phone ? String(raw.phone) : "",
+    location: raw && raw.location ? String(raw.location) : "India",
+    status: raw && raw.status ? String(raw.status) : (raw && raw.closed ? "Resolved & Closed" : "Action Underway"),
+    deadline: validDeadline,
+    closed: Boolean(raw && raw.closed),
+    createdTimestamp: validCreated,
+    createdAt: raw && raw.createdAt ? String(raw.createdAt) : new Date(validCreated).toLocaleString(),
+    closedAt: raw && raw.closedAt ? String(raw.closedAt) : null,
+    handledBy: raw && raw.handledBy ? String(raw.handledBy) : "Assigned to Nodal Officer Queue",
+    addressProofName: raw && raw.addressProofName ? String(raw.addressProofName) : null,
+    fullDetails: raw && raw.fullDetails ? String(raw.fullDetails) : (raw && raw.summary ? String(raw.summary) : "Details logged."),
+    evidence: raw && raw.evidence && raw.evidence.dataUrl ? raw.evidence : null,
+    summary: raw && raw.summary ? String(raw.summary) : "Case logged for 24-hour action."
+  };
+}
+
+let cases = (JSON.parse(localStorage.getItem("surakshaCasesV7")) || defaultCases).map((c, i) => normalizeCase(c, i));
 let officers = JSON.parse(localStorage.getItem("surakshaOfficersV7")) || defaultOfficers;
 let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV7")) || [];
 
 let activeOfficer = null;
 let currentFilter = "ALL";
 let geminiApiKey = localStorage.getItem("surakshaGeminiKey") || "";
+let lastCloudSnapshot = "";
 
 const apiInputEl = document.getElementById("geminiApiKey");
 if (geminiApiKey && apiInputEl) {
@@ -111,13 +143,14 @@ function readFileAsDataUrl(file) {
 }
 
 async function pushCaseToCloud(caseObj) {
+  const cleanCase = normalizeCase(caseObj);
   saveCasesLocal();
   if (!CLOUD_ENABLED) return;
   try {
-    await fetch(`${DB_URL}/cases/${encodeURIComponent(caseObj.id)}.json`, {
+    await fetch(`${DB_URL}/cases/${encodeURIComponent(cleanCase.id)}.json`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(caseObj)
+      body: JSON.stringify(cleanCase)
     });
   } catch (err) {
     console.error("Cloud push failed:", err);
@@ -128,11 +161,16 @@ async function syncCasesFromCloud() {
   if (!CLOUD_ENABLED) return;
   try {
     const res = await fetch(`${DB_URL}/cases.json`);
+    if (!res.ok) return;
     const data = await res.json();
+    const snapshot = JSON.stringify(data || {});
+    if (snapshot === lastCloudSnapshot) return;
+    lastCloudSnapshot = snapshot;
+
     if (data && typeof data === "object") {
-      cases = Object.values(data).sort(
-        (a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0)
-      );
+      cases = Object.values(data)
+        .map((item, idx) => normalizeCase(item, idx))
+        .sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0));
       saveCasesLocal();
       renderAllCases();
     }
@@ -143,13 +181,14 @@ async function syncCasesFromCloud() {
 
 function showToast(msg) {
   const toast = document.getElementById("toast");
+  if (!toast) return;
   toast.innerHTML = `<i class="fa-solid fa-circle-check" style="color:#10b981; margin-right:8px;"></i> ${msg}`;
   toast.classList.remove("hidden");
   setTimeout(() => toast.classList.add("hidden"), 4500);
 }
 
 function maskId(num) {
-  return "XXXX-XXXX-" + num.slice(-4);
+  return "XXXX-XXXX-" + String(num).slice(-4);
 }
 
 function updateHeroStats() {
@@ -283,12 +322,12 @@ window.openCaseDetailModal = function(caseId) {
 
   let mediaHtml = `<p style="color:#64748b;">No photo or video uploaded with this case.</p>`;
   if (item.evidence && item.evidence.dataUrl) {
-    if (item.evidence.type.startsWith("video/")) {
+    if (String(item.evidence.type || "").startsWith("video/")) {
       mediaHtml = `
         <video controls src="${item.evidence.dataUrl}" style="width:100%; max-height:360px; border-radius:10px; margin-top:6px; background:#000;"></video>
         <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Video File: ${item.evidence.name}</p>
       `;
-    } else if (item.evidence.type.startsWith("image/")) {
+    } else if (String(item.evidence.type || "").startsWith("image/")) {
       mediaHtml = `
         <img src="${item.evidence.dataUrl}" alt="Uploaded Evidence" style="width:100%; max-height:380px; object-fit:contain; border-radius:10px; margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0;" />
         <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Photo File: ${item.evidence.name}</p>
@@ -507,15 +546,15 @@ function renderAllCases() {
 setInterval(() => {
   cases.forEach((item, idx) => {
     if (item.closed) return;
-    const diff = item.deadline - Date.now();
+    const diff = (item.deadline || Date.now()) - Date.now();
     const text = diff <= 0
       ? "24H WINDOW COMPLETED"
       : `24h Left: ${String(Math.floor(diff / 3600000)).padStart(2, '0')}h : ${String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0')}m : ${String(Math.floor((diff % 60000) / 1000)).padStart(2, '0')}s`;
 
     const pubEl = document.getElementById(`pub-timer-${idx}`);
     const polEl = document.getElementById(`pol-timer-${idx}`);
-    if (pubEl) pubEl.textContent = text;
-    if (polEl) polEl.textContent = text;
+    if (pubEl && pubEl.textContent !== text) pubEl.textContent = text;
+    if (polEl && polEl.textContent !== text) polEl.textContent = text;
   });
 }, 1000);
 
@@ -565,7 +604,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
   const evidence = await readFileAsDataUrl(document.getElementById("firEvidence")?.files?.[0]);
 
   const caseId = "SS-2026-" + Math.floor(1000 + Math.random() * 9000);
-  const newCase = {
+  const newCase = normalizeCase({
     id: caseId,
     type: `e-FIR • ${category}`,
     applicant: `${name} (${gender}, ${maskId(idNum)})`,
@@ -582,7 +621,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
     fullDetails: details,
     evidence,
     summary: `e-FIR filed (${details.slice(0, 80)}${details.length > 80 ? "..." : ""}).`
-  };
+  });
 
   cases.unshift(newCase);
   await pushCaseToCloud(newCase);
@@ -647,7 +686,7 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
         statusTag.className = "status-blocked";
 
         const id = "AI-" + Math.floor(1000 + Math.random() * 9000);
-        const newCase = {
+        const newCase = normalizeCase({
           id,
           type: `AI Shield • ${problemType}`,
           applicant: `${name} (${maskId(idNum)})`,
@@ -663,7 +702,7 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
           fullDetails: details,
           evidence,
           summary: "AI media hash restricted & logged for cyber review."
-        };
+        });
         cases.unshift(newCase);
         await pushCaseToCloud(newCase);
         renderAllCases();
