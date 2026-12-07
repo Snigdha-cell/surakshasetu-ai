@@ -44,9 +44,108 @@ const defaultOfficers = [
   }
 ];
 
-// Firebase Realtime Database URL
-const DB_URL = "https://surakshasetu-ai-default-rtdb.firebaseio.com";
+// Firebase Realtime Database URL (Singapore Region)
+const DB_URL = "https://surakshasetu-ai-default-rtdb.asia-southeast1.firebasedatabase.app";
 const CLOUD_ENABLED = Boolean(DB_URL);
+const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB limit
+const INLINE_CLOUD_LIMIT = 700 * 1024; // <= 700 KB can embed in cloud JSON directly
+
+// IndexedDB for large files up to 100 MB without blocking UI or localStorage
+function openMediaDb() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) return reject(new Error("IndexedDB not supported"));
+    const req = indexedDB.open("SurakshaMediaDB", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("media")) {
+        db.createObjectStore("media", { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveLargeMediaToDb(mediaId, file) {
+  try {
+    const db = await openMediaDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("media", "readwrite");
+      tx.objectStore("media").put({
+        id: mediaId,
+        name: file.name,
+        type: file.type || "application/octet-stream",
+        size: file.size,
+        blob: file
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch (err) {
+    console.warn("IndexedDB save failed:", err);
+    return false;
+  }
+}
+
+async function getLargeMediaUrlFromDb(mediaId) {
+  try {
+    const db = await openMediaDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction("media", "readonly");
+      const req = tx.objectStore("media").get(mediaId);
+      req.onsuccess = () => {
+        const record = req.result;
+        if (!record || !record.blob) return resolve(null);
+        resolve({
+          name: record.name,
+          type: record.type,
+          size: record.size,
+          objectUrl: URL.createObjectURL(record.blob)
+        });
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+function readSmallFileAsDataUrl(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function prepareEvidence(file, caseId) {
+  if (!file) return null;
+  if (file.size > MAX_FILE_BYTES) {
+    showToast(`File exceeds 100 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB). Case submitted without file.`);
+    return null;
+  }
+
+  const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+  const mediaId = `${caseId}-media`;
+  const savedLocalDb = await saveLargeMediaToDb(mediaId, file);
+
+  let inlineDataUrl = null;
+  if (file.size <= INLINE_CLOUD_LIMIT) {
+    inlineDataUrl = await readSmallFileAsDataUrl(file);
+  }
+
+  return {
+    mediaId,
+    name: file.name,
+    type: file.type || "application/octet-stream",
+    size: file.size,
+    sizeLabel: `${sizeMb} MB`,
+    storedInIndexedDb: savedLocalDb,
+    dataUrl: inlineDataUrl
+  };
+}
 
 function normalizeCase(raw, index = 0) {
   const safeId = raw && raw.id ? String(raw.id) : `SS-2026-${1000 + index}`;
@@ -58,6 +157,18 @@ function normalizeCase(raw, index = 0) {
     raw && typeof raw.createdTimestamp === "number" && Number.isFinite(raw.createdTimestamp)
       ? raw.createdTimestamp
       : Date.now();
+
+  const ev = raw && raw.evidence && typeof raw.evidence === "object"
+    ? {
+        mediaId: raw.evidence.mediaId || `${safeId}-media`,
+        name: String(raw.evidence.name || "Attached Evidence"),
+        type: String(raw.evidence.type || "application/octet-stream"),
+        size: Number(raw.evidence.size || 0),
+        sizeLabel: raw.evidence.sizeLabel || "",
+        storedInIndexedDb: Boolean(raw.evidence.storedInIndexedDb),
+        dataUrl: raw.evidence.dataUrl || null
+      }
+    : null;
 
   return {
     id: safeId,
@@ -74,14 +185,14 @@ function normalizeCase(raw, index = 0) {
     handledBy: raw && raw.handledBy ? String(raw.handledBy) : "Assigned to Nodal Officer Queue",
     addressProofName: raw && raw.addressProofName ? String(raw.addressProofName) : null,
     fullDetails: raw && raw.fullDetails ? String(raw.fullDetails) : (raw && raw.summary ? String(raw.summary) : "Details logged."),
-    evidence: raw && raw.evidence && raw.evidence.dataUrl ? raw.evidence : null,
+    evidence: ev,
     summary: raw && raw.summary ? String(raw.summary) : "Case logged for 24-hour action."
   };
 }
 
-let cases = (JSON.parse(localStorage.getItem("surakshaCasesV7")) || defaultCases).map((c, i) => normalizeCase(c, i));
-let officers = JSON.parse(localStorage.getItem("surakshaOfficersV7")) || defaultOfficers;
-let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV7")) || [];
+let cases = (JSON.parse(localStorage.getItem("surakshaCasesV8")) || defaultCases).map((c, i) => normalizeCase(c, i));
+let officers = JSON.parse(localStorage.getItem("surakshaOfficersV8")) || defaultOfficers;
+let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV8")) || [];
 
 let activeOfficer = null;
 let currentFilter = "ALL";
@@ -94,15 +205,24 @@ if (geminiApiKey && apiInputEl) {
 }
 
 function saveCasesLocal() {
-  localStorage.setItem("surakshaCasesV7", JSON.stringify(cases));
+  try {
+    // Strip large inline base64 before localStorage write so quota never fails
+    const lightweight = cases.map(c => ({
+      ...c,
+      evidence: c.evidence ? { ...c.evidence, dataUrl: c.evidence.size <= INLINE_CLOUD_LIMIT ? c.evidence.dataUrl : null } : null
+    }));
+    localStorage.setItem("surakshaCasesV8", JSON.stringify(lightweight));
+  } catch (err) {
+    console.warn("localStorage save warning:", err);
+  }
 }
 
 function saveOfficers() {
-  localStorage.setItem("surakshaOfficersV7", JSON.stringify(officers));
+  localStorage.setItem("surakshaOfficersV8", JSON.stringify(officers));
 }
 
 function saveFeedbacks() {
-  localStorage.setItem("surakshaFeedbackV7", JSON.stringify(feedbacks));
+  localStorage.setItem("surakshaFeedbackV8", JSON.stringify(feedbacks));
 }
 
 // Quick Reason Button Helpers (6 e-FIR + 6 AI Shield)
@@ -128,32 +248,43 @@ window.selectAiReason = function(problemType, sampleText, btnEl) {
   if (btnEl) btnEl.classList.add("active");
 };
 
-function readFileAsDataUrl(file) {
-  return new Promise((resolve) => {
-    if (!file) return resolve(null);
-    const reader = new FileReader();
-    reader.onload = () => resolve({
-      name: file.name,
-      type: file.type || "application/octet-stream",
-      dataUrl: reader.result
-    });
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
-}
-
 async function pushCaseToCloud(caseObj) {
   const cleanCase = normalizeCase(caseObj);
   saveCasesLocal();
-  if (!CLOUD_ENABLED) return;
+  if (!CLOUD_ENABLED) return false;
+
+  // Keep payload compact for Firebase Realtime Database
+  const cloudPayload = {
+    ...cleanCase,
+    evidence: cleanCase.evidence
+      ? {
+          mediaId: cleanCase.evidence.mediaId,
+          name: cleanCase.evidence.name,
+          type: cleanCase.evidence.type,
+          size: cleanCase.evidence.size,
+          sizeLabel: cleanCase.evidence.sizeLabel,
+          storedInIndexedDb: cleanCase.evidence.storedInIndexedDb,
+          dataUrl: cleanCase.evidence.size <= INLINE_CLOUD_LIMIT ? cleanCase.evidence.dataUrl : null
+        }
+      : null
+  };
+
   try {
-    await fetch(`${DB_URL}/cases/${encodeURIComponent(cleanCase.id)}.json`, {
+    const res = await fetch(`${DB_URL}/cases/${encodeURIComponent(cleanCase.id)}.json`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cleanCase)
+      body: JSON.stringify(cloudPayload)
     });
+    if (!res.ok) {
+      showToast("Cloud sync issue! Check Firebase Rules.");
+      return false;
+    }
+    lastCloudSnapshot = "";
+    return true;
   } catch (err) {
     console.error("Cloud push failed:", err);
+    showToast("Saved locally. Cloud sync will retry shortly.");
+    return false;
   }
 }
 
@@ -168,8 +299,19 @@ async function syncCasesFromCloud() {
     lastCloudSnapshot = snapshot;
 
     if (data && typeof data === "object") {
+      const existingById = new Map(cases.map(c => [c.id, c]));
       cases = Object.values(data)
-        .map((item, idx) => normalizeCase(item, idx))
+        .map((item, idx) => {
+          const norm = normalizeCase(item, idx);
+          const prev = existingById.get(norm.id);
+          if (prev && prev.evidence && prev.evidence.storedInIndexedDb && norm.evidence) {
+            norm.evidence.storedInIndexedDb = true;
+            if (!norm.evidence.dataUrl && prev.evidence.dataUrl) {
+              norm.evidence.dataUrl = prev.evidence.dataUrl;
+            }
+          }
+          return norm;
+        })
         .sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0));
       saveCasesLocal();
       renderAllCases();
@@ -316,24 +458,35 @@ window.setCaseFilter = function(filterName, btnEl) {
   renderAllCases();
 };
 
-window.openCaseDetailModal = function(caseId) {
+window.openCaseDetailModal = async function(caseId) {
   const item = cases.find(c => c.id === caseId);
   if (!item) return;
 
   let mediaHtml = `<p style="color:#64748b;">No photo or video uploaded with this case.</p>`;
-  if (item.evidence && item.evidence.dataUrl) {
-    if (String(item.evidence.type || "").startsWith("video/")) {
+  let srcToRender = item.evidence && item.evidence.dataUrl ? item.evidence.dataUrl : null;
+  let fileLabel = item.evidence ? `${item.evidence.name}${item.evidence.sizeLabel ? ` (${item.evidence.sizeLabel})` : ""}` : "";
+
+  if (!srcToRender && item.evidence && item.evidence.mediaId) {
+    const localMedia = await getLargeMediaUrlFromDb(item.evidence.mediaId);
+    if (localMedia && localMedia.objectUrl) {
+      srcToRender = localMedia.objectUrl;
+      fileLabel = `${localMedia.name} (${(localMedia.size / (1024 * 1024)).toFixed(2)} MB)`;
+    }
+  }
+
+  if (item.evidence) {
+    if (srcToRender && String(item.evidence.type || "").startsWith("video/")) {
       mediaHtml = `
-        <video controls src="${item.evidence.dataUrl}" style="width:100%; max-height:360px; border-radius:10px; margin-top:6px; background:#000;"></video>
-        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Video File: ${item.evidence.name}</p>
+        <video controls src="${srcToRender}" style="width:100%; max-height:360px; border-radius:10px; margin-top:6px; background:#000;"></video>
+        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Video File: ${fileLabel}</p>
       `;
-    } else if (String(item.evidence.type || "").startsWith("image/")) {
+    } else if (srcToRender && String(item.evidence.type || "").startsWith("image/")) {
       mediaHtml = `
-        <img src="${item.evidence.dataUrl}" alt="Uploaded Evidence" style="width:100%; max-height:380px; object-fit:contain; border-radius:10px; margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0;" />
-        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Photo File: ${item.evidence.name}</p>
+        <img src="${srcToRender}" alt="Uploaded Evidence" style="width:100%; max-height:380px; object-fit:contain; border-radius:10px; margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0;" />
+        <p style="font-size:0.8rem; color:#475569; margin-top:5px;">Photo File: ${fileLabel}</p>
       `;
     } else {
-      mediaHtml = `<p style="font-size:0.85rem; color:#334155;">Attached file: ${item.evidence.name}</p>`;
+      mediaHtml = `<p style="font-size:0.85rem; color:#334155;">Attached file: ${fileLabel} (stored locally on uploading device if over 700 KB)</p>`;
     }
   }
 
@@ -349,7 +502,7 @@ window.openCaseDetailModal = function(caseId) {
     ${item.addressProofName ? `<p><strong>Address Proof File:</strong> ${item.addressProofName}</p>` : ""}
     <p style="margin-top:10px;"><strong>Full Complaint Details:</strong></p>
     <p style="background:#f8fafc; padding:12px; border-radius:10px; border:1px solid #e2e8f0; white-space:pre-wrap;">${item.fullDetails || item.summary}</p>
-    <p style="margin-top:12px;"><strong>Uploaded Photo / Video Evidence:</strong></p>
+    <p style="margin-top:12px;"><strong>Uploaded Photo / Video Evidence (Up to 100 MB):</strong></p>
     ${mediaHtml}
   `;
   document.getElementById("caseDetailModal").classList.remove("hidden");
@@ -478,7 +631,8 @@ function renderPoliceCases() {
   container.innerHTML = "";
 
   cases.forEach((item, idx) => {
-    const hasMedia = Boolean(item.evidence && item.evidence.dataUrl);
+    const hasMedia = Boolean(item.evidence && item.evidence.name);
+    const sizeInfo = item.evidence && item.evidence.sizeLabel ? ` (${item.evidence.sizeLabel})` : "";
     const card = document.createElement("div");
     card.className = "case-card";
     card.innerHTML = `
@@ -494,7 +648,7 @@ function renderPoliceCases() {
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
-        ${hasMedia ? `<span class="media-badge"><i class="fa-solid fa-photo-film"></i> ${item.evidence.name}</span>` : ''}
+        ${hasMedia ? `<span class="media-badge"><i class="fa-solid fa-photo-film"></i> ${item.evidence.name}${sizeInfo}</span>` : ''}
       </div>
       <div>
         <div class="timer-box" id="pol-timer-${idx}">
@@ -601,9 +755,10 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
   const location = document.getElementById("firLocation").value.trim();
   const details = document.getElementById("firDetails").value.trim();
   const addressProofName = document.getElementById("firAddressProof")?.files?.[0]?.name || null;
-  const evidence = await readFileAsDataUrl(document.getElementById("firEvidence")?.files?.[0]);
 
   const caseId = "SS-2026-" + Math.floor(1000 + Math.random() * 9000);
+  const evidence = await prepareEvidence(document.getElementById("firEvidence")?.files?.[0], caseId);
+
   const newCase = normalizeCase({
     id: caseId,
     type: `e-FIR • ${category}`,
@@ -641,7 +796,9 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
   const platform = document.getElementById("aiPlatform").value.trim() || "Social Platforms";
   const details = document.getElementById("aiDetails").value.trim();
   const addressProofName = document.getElementById("aiAddressProof")?.files?.[0]?.name || null;
-  const evidence = await readFileAsDataUrl(document.getElementById("aiMediaEvidence")?.files?.[0]);
+
+  const id = "AI-" + Math.floor(1000 + Math.random() * 9000);
+  const evidence = await prepareEvidence(document.getElementById("aiMediaEvidence")?.files?.[0], id);
 
   const consoleBox = document.getElementById("aiScanConsole");
   const progressBar = document.getElementById("aiProgressBar");
@@ -685,7 +842,6 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
         statusTag.textContent = "RESTRICTED & BLOCKED";
         statusTag.className = "status-blocked";
 
-        const id = "AI-" + Math.floor(1000 + Math.random() * 9000);
         const newCase = normalizeCase({
           id,
           type: `AI Shield • ${problemType}`,
