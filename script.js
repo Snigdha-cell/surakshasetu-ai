@@ -13,7 +13,25 @@ const defaultCases = [
     handledBy: "OFF-2026 (Cyber Nodal Unit)",
     fullDetails: "Morphed image flagged across social feeds and restricted within 24-hour window.",
     evidence: null,
+    addressProofName: null,
     summary: "Media hash flagged & restricted across simulated feeds. Closed within 24h window."
+  },
+  {
+    id: "SS-2026-8504",
+    type: "e-FIR • Harassment / Stalking",
+    applicant: "Verified Citizen (XXXX-XXXX-7730)",
+    location: "Durgapur, WB",
+    status: "Action Underway",
+    deadline: Date.now() + 22 * 60 * 60 * 1000 + 40 * 60 * 1000,
+    closed: false,
+    createdTimestamp: Date.now() - 80 * 60 * 1000,
+    createdAt: new Date(Date.now() - 80 * 60 * 1000).toLocaleString(),
+    closedAt: null,
+    handledBy: "Pending Nodal Officer Action",
+    fullDetails: "Assigned to Nodal Officer. Immediate verification & rapid response initiated.",
+    evidence: null,
+    addressProofName: null,
+    summary: "Assigned to Nodal Officer. Immediate verification & rapid response initiated."
   }
 ];
 
@@ -30,9 +48,9 @@ const defaultOfficers = [
 const DB_URL = "https://surakshasetu-ai-default-rtdb.firebaseio.com";
 const CLOUD_ENABLED = Boolean(DB_URL);
 
-let cases = JSON.parse(localStorage.getItem("surakshaCasesV5")) || defaultCases;
-let officers = JSON.parse(localStorage.getItem("surakshaOfficersV5")) || defaultOfficers;
-let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV5")) || [];
+let cases = JSON.parse(localStorage.getItem("surakshaCasesV7")) || defaultCases;
+let officers = JSON.parse(localStorage.getItem("surakshaOfficersV7")) || defaultOfficers;
+let feedbacks = JSON.parse(localStorage.getItem("surakshaFeedbackV7")) || [];
 
 let activeOfficer = null;
 let currentFilter = "ALL";
@@ -44,16 +62,39 @@ if (geminiApiKey && apiInputEl) {
 }
 
 function saveCasesLocal() {
-  localStorage.setItem("surakshaCasesV5", JSON.stringify(cases));
+  localStorage.setItem("surakshaCasesV7", JSON.stringify(cases));
 }
 
 function saveOfficers() {
-  localStorage.setItem("surakshaOfficersV5", JSON.stringify(officers));
+  localStorage.setItem("surakshaOfficersV7", JSON.stringify(officers));
 }
 
 function saveFeedbacks() {
-  localStorage.setItem("surakshaFeedbackV5", JSON.stringify(feedbacks));
+  localStorage.setItem("surakshaFeedbackV7", JSON.stringify(feedbacks));
 }
+
+// Quick Reason Button Helpers (6 e-FIR + 6 AI Shield)
+window.selectFirReason = function(category, sampleText, btnEl) {
+  const selectEl = document.getElementById("firCategory");
+  const detailsEl = document.getElementById("firDetails");
+  if (selectEl) selectEl.value = category;
+  if (detailsEl && !detailsEl.value.trim()) {
+    detailsEl.value = sampleText;
+  }
+  document.querySelectorAll("#complaint-section .reason-btn").forEach(b => b.classList.remove("active"));
+  if (btnEl) btnEl.classList.add("active");
+};
+
+window.selectAiReason = function(problemType, sampleText, btnEl) {
+  const selectEl = document.getElementById("aiProblemType");
+  const detailsEl = document.getElementById("aiDetails");
+  if (selectEl) selectEl.value = problemType;
+  if (detailsEl && !detailsEl.value.trim()) {
+    detailsEl.value = sampleText;
+  }
+  document.querySelectorAll("#cyber-shield .reason-btn").forEach(b => b.classList.remove("active"));
+  if (btnEl) btnEl.classList.add("active");
+};
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve) => {
@@ -261,10 +302,12 @@ window.openCaseDetailModal = function(caseId) {
     <p><strong>Case ID:</strong> ${item.id}</p>
     <p><strong>Category:</strong> ${item.type}</p>
     <p><strong>Applicant:</strong> ${item.applicant}</p>
+    <p><strong>Contact:</strong> ${item.phone || "Not provided"}</p>
     <p><strong>Location / Platform:</strong> ${item.location}</p>
     <p><strong>Logged At:</strong> ${item.createdAt || "Recorded"}</p>
     <p><strong>Status:</strong> ${item.closed ? `Resolved & Closed (${item.closedAt || "Within 24h"})` : "24-Hour Action Active"}</p>
     <p><strong>Handled By:</strong> ${item.handledBy || "Nodal Officer Queue"}</p>
+    ${item.addressProofName ? `<p><strong>Address Proof File:</strong> ${item.addressProofName}</p>` : ""}
     <p style="margin-top:10px;"><strong>Full Complaint Details:</strong></p>
     <p style="background:#f8fafc; padding:12px; border-radius:10px; border:1px solid #e2e8f0; white-space:pre-wrap;">${item.fullDetails || item.summary}</p>
     <p style="margin-top:12px;"><strong>Uploaded Photo / Video Evidence:</strong></p>
@@ -412,14 +455,14 @@ function renderPoliceCases() {
           <strong>Applicant:</strong> ${item.applicant} • <strong>${item.location}</strong>
         </p>
         <p style="font-size:0.85rem; color:#334155;">${item.summary}</p>
-        ${hasMedia ? `<span class="media-chip"><i class="fa-solid fa-paperclip"></i> ${item.evidence.name}</span>` : ''}
+        ${hasMedia ? `<span class="media-badge"><i class="fa-solid fa-photo-film"></i> ${item.evidence.name}</span>` : ''}
       </div>
       <div>
         <div class="timer-box" id="pol-timer-${idx}">
           ${item.closed ? 'CLOSED WITHIN 24 HRS' : 'Calculating 24h SLA...'}
         </div>
         <div class="card-actions">
-          <button class="btn-receipt" onclick="openCaseDetailModal('${item.id}')"><i class="fa-solid fa-eye"></i> Full Details & Media</button>
+          <button class="btn-detail-view" onclick="openCaseDetailModal('${item.id}')"><i class="fa-solid fa-eye"></i> Full Details & Media</button>
           ${!item.closed ? `
             <button class="btn-action-note" onclick="addPoliceAction('${item.id}')"><i class="fa-solid fa-pen"></i> Log Immediate Action</button>
             <button class="btn-close-case" onclick="closeCaseByOfficer('${item.id}')"><i class="fa-solid fa-check"></i> Close Case (Within 24h)</button>
@@ -514,9 +557,11 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
   const name = document.getElementById("firName").value.trim();
   const gender = document.getElementById("firGender").value;
   const idNum = document.getElementById("firAadhaar").value.trim();
+  const phone = document.getElementById("firPhone").value.trim();
   const category = document.getElementById("firCategory").value;
   const location = document.getElementById("firLocation").value.trim();
   const details = document.getElementById("firDetails").value.trim();
+  const addressProofName = document.getElementById("firAddressProof")?.files?.[0]?.name || null;
   const evidence = await readFileAsDataUrl(document.getElementById("firEvidence")?.files?.[0]);
 
   const caseId = "SS-2026-" + Math.floor(1000 + Math.random() * 9000);
@@ -524,6 +569,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
     id: caseId,
     type: `e-FIR • ${category}`,
     applicant: `${name} (${gender}, ${maskId(idNum)})`,
+    phone,
     location,
     status: "Action Underway",
     deadline: Date.now() + 24 * 60 * 60 * 1000,
@@ -532,6 +578,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
     createdAt: new Date().toLocaleString(),
     closedAt: null,
     handledBy: "Assigned to Nodal Officer Queue",
+    addressProofName,
     fullDetails: details,
     evidence,
     summary: `e-FIR filed (${details.slice(0, 80)}${details.length > 80 ? "..." : ""}).`
@@ -541,6 +588,7 @@ document.getElementById("firForm").addEventListener("submit", async function(e) 
   await pushCaseToCloud(newCase);
   renderAllCases();
   this.reset();
+  document.querySelectorAll("#complaint-section .reason-btn").forEach(b => b.classList.remove("active"));
   showToast(`e-FIR #${caseId} registered! 24-hour timer started.`);
   document.getElementById("public-tracker").scrollIntoView({ behavior: "smooth" });
 });
@@ -553,7 +601,8 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
   const problemType = document.getElementById("aiProblemType").value;
   const platform = document.getElementById("aiPlatform").value.trim() || "Social Platforms";
   const details = document.getElementById("aiDetails").value.trim();
-  const evidence = await readFileAsDataUrl(document.getElementById("aiEvidence")?.files?.[0]);
+  const addressProofName = document.getElementById("aiAddressProof")?.files?.[0]?.name || null;
+  const evidence = await readFileAsDataUrl(document.getElementById("aiMediaEvidence")?.files?.[0]);
 
   const consoleBox = document.getElementById("aiScanConsole");
   const progressBar = document.getElementById("aiProgressBar");
@@ -610,6 +659,7 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
           createdAt: new Date().toLocaleString(),
           closedAt: new Date().toLocaleString(),
           handledBy: "AI Cyber Hash Engine",
+          addressProofName,
           fullDetails: details,
           evidence,
           summary: "AI media hash restricted & logged for cyber review."
@@ -627,6 +677,7 @@ document.getElementById("aiShieldForm").addEventListener("submit", async functio
   });
 
   this.reset();
+  document.querySelectorAll("#cyber-shield .reason-btn").forEach(b => b.classList.remove("active"));
 });
 
 // Feedback Form
@@ -653,4 +704,4 @@ document.getElementById("feedbackForm").addEventListener("submit", function(e) {
 renderAllCases();
 renderFeedbacks();
 syncCasesFromCloud();
-setInterval(syncCasesFromCloud, 3000);
+setInterval(syncCasesFromCloud, 4000);
